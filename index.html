@@ -68,6 +68,13 @@ input:focus{border-color:#c9c2b0;background:#fffdf8}
 .status{font-size:13.5px;color:var(--muted);margin:14px 4px 0;line-height:1.6}
 .status:empty{display:none}
 .status .err{color:#b3382c}
+.tabs{display:flex;gap:8px;margin:12px 4px 0;flex-wrap:wrap}
+.tabs:empty{display:none}
+.tab{border:1px solid var(--line);background:#fffdf8;color:#6f7381;border-radius:999px;padding:9px 16px;font-size:14.5px;line-height:1;font-family:inherit;cursor:pointer}
+.tab.on{background:var(--navy);border-color:var(--navy);color:#fff}
+.delrow{display:flex;align-items:center;gap:10px;margin:10px 4px 0;font-size:13.5px;color:var(--muted);flex-wrap:wrap}
+.delrow b{color:var(--ink-2);font-weight:600}
+.delrow[hidden]{display:none}
 .list{margin-top:12px}
 .card{background:var(--card);border:1px solid #e9e2d3;border-radius:16px;padding:16px;margin-bottom:14px;box-shadow:0 1px 2px rgba(60,50,20,.03)}
 .card.starred{border-color:#e6d3a3;background:#fffdf5;box-shadow:0 1px 3px rgba(160,130,60,.09)}
@@ -162,6 +169,17 @@ mark{background:var(--mark);color:inherit;padding:0 1px;border-radius:3px}
   </section>
 
   <div class="status" id="status"></div>
+
+  <div class="tabs" id="tabs">
+    <button class="tab on" type="button" data-tab="all">全部文献</button>
+    <button class="tab" type="button" data-tab="fav">我的收藏</button>
+  </div>
+
+  <div class="delrow" id="delRow" hidden>
+    <span>已删除 <b id="delCount">0</b> 条不相关条目</span>
+    <button class="ghost sm" id="restoreBtn" type="button">恢复</button>
+  </div>
+
   <div class="list" id="list"></div>
   <div id="moreRow"><button class="ghost wide" id="moreBtn">加载更多</button></div>
 
@@ -195,6 +213,7 @@ const CATALOG = [
   { id:"pra",          name:"PRA",              issns:["2469-9926"] },
   { id:"apl",          name:"APL",              issns:["0003-6951"] },
   { id:"jap",          name:"JAP",              issns:["0021-8979"] },
+  { id:"jmmm",         name:"JMMM",             issns:["0304-8853"] },
   { id:"natphys",      name:"Nat. Phys.",       issns:["1745-2473"] },
   { id:"natmater",     name:"Nat. Mater.",      issns:["1476-1122"] },
   { id:"natnanotech",  name:"Nat. Nanotech.",   issns:["1748-3387"] },
@@ -249,6 +268,7 @@ const SHORTS = [
   [/^physical review a/i, "PRA"],
   [/^applied physics letters/i, "APL"],
   [/^journal of applied physics/i, "JAP"],
+  [/^journal of magnetism and magnetic materials/i, "JMMM"],
   [/^nature physics/i, "Nat. Phys."],
   [/^nature materials/i, "Nat. Mater."],
   [/^nature nanotechnology/i, "Nat. Nanotech."],
@@ -308,14 +328,46 @@ function loadPrefs(){
 }
 
 let prefs = loadPrefs();
-const fav = new Set(JSON.parse(localStorage.getItem(K.fav) || "[]"));
+
+/* 收藏：存整条记录（不是只存 DOI），这样换天重新抓取后收藏夹里仍然有东西 */
+function snapshot(it){
+  const snap = {
+    key: it.key, doi: it.doi || "", title: it.title || "",
+    authors: it.authors || "", journal: it.journal || "", date: it.date || "", src: it.src || ""
+  };
+  if(it.abstract !== undefined) snap.abstract = it.abstract;
+  return snap;
+}
+
+function loadFav(){
+  let v = null;
+  try { v = JSON.parse(localStorage.getItem(K.fav) || "null"); } catch(e){}
+  if(v && !Array.isArray(v) && typeof v === "object") return v;
+  /* 旧版只存了 key 数组：先占位，等下次抓到同一条时再补全快照 */
+  const map = {};
+  (Array.isArray(v) ? v : []).forEach(k => { if(k) map[k] = { key:k, legacy:true }; });
+  return map;
+}
+
+let fav = loadFav();
 const del = new Set(JSON.parse(localStorage.getItem(K.del) || "[]"));
 
-const state = { items:[], crTotal:0, crLoaded:0, arxivCount:0, fetching:false, hits:0 };
+const state = { items:[], crTotal:0, crLoaded:0, arxivCount:0, fetching:false, hits:0, tab:"all" };
+
+function favKey(it){ return it.doi || it.key; }
+function isFav(key){ return !!fav[key]; }
+function favCount(){ return Object.keys(fav).filter(k => !fav[k].legacy).length; }
+
+function favList(){
+  return Object.keys(fav)
+    .map(k => fav[k])
+    .filter(it => it && !it.legacy && it.title)
+    .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")));
+}
 
 function savePrefs(){
   localStorage.setItem(K.prefs, JSON.stringify(prefs));
-  localStorage.setItem(K.fav, JSON.stringify([...fav]));
+  localStorage.setItem(K.fav, JSON.stringify(fav));
   localStorage.setItem(K.del, JSON.stringify([...del]));
 }
 
@@ -611,12 +663,12 @@ function renderTop(){
 }
 
 function cardHtml(item){
-  const key = item.doi || item.key;
+  const key = favKey(item);
   const chips = chipsFor(item);
-  const isFav = fav.has(key);
+  const starred = isFav(key);
   const open = item.abstract !== undefined;
   const absText = open ? (item.abstract || "该条目未提供摘要（出版商未公开）。") : "";
-  return '<article class="card' + (isFav ? " starred" : "") + '" data-key="' + escapeHtml(item.key) + '">' +
+  return '<article class="card' + (starred ? " starred" : "") + '" data-key="' + escapeHtml(item.key) + '">' +
       '<div class="card-head">' +
         '<span class="badge">' + escapeHtml(journalShort(item.journal)) + "</span>" +
         '<span class="date">' + escapeHtml(item.date) + "</span>" +
@@ -629,7 +681,7 @@ function cardHtml(item){
       '<div class="actions">' +
         '<a class="btn" href="' + (item.doi ? "https://doi.org/" + item.doi : "#") + '" target="_blank" rel="noopener">原文 ↗</a>' +
         '<button class="btn act-copy" type="button">复制题录</button>' +
-        '<button class="btn star' + (isFav ? " on" : "") + ' act-fav" type="button">' + (isFav ? "★ 已收藏" : "☆ 收藏") + "</button>" +
+        '<button class="btn star' + (starred ? " on" : "") + ' act-fav" type="button">' + (starred ? "★ 已收藏" : "☆ 收藏") + "</button>" +
         '<button class="btn act-share" type="button">转发</button>' +
         '<button class="btn del act-del" type="button">删除</button>' +
       "</div>" +
@@ -637,19 +689,38 @@ function cardHtml(item){
 }
 
 function visibleItems(){
-  return state.items.filter(it => !del.has(it.doi || it.key));
+  return state.items.filter(it => !del.has(favKey(it)));
+}
+
+function renderTabs(){
+  [...$("tabs").children].forEach(b => {
+    b.classList.toggle("on", (b.dataset.tab || "all") === state.tab);
+  });
+  $("delRow").hidden = !del.size;
+  $("delCount").textContent = del.size;
 }
 
 function renderList(){
-  const shown = visibleItems();
-  const hits = shown.filter(isHit);
-  state.hits = hits.length;
-  $("list").innerHTML = hits.length
-    ? hits.map(cardHtml).join("")
-    : '<div class="empty">' + (state.items.length
-        ? "没有命中的文献<br>共抓取 " + shown.length + " 篇，可调整关键词、时间窗或期刊范围后重新抓取"
-        : "还没有数据<br>点右上角 ⟳ 抓取最近 " + prefs.days + " 天的文献") + "</div>";
-  $("moreRow").style.display = (state.crLoaded > 0 && state.crLoaded < state.crTotal) ? "block" : "none";
+  const favTab = state.tab === "fav";
+  const pool = favTab ? favList() : visibleItems();
+  const shown = favTab ? pool : pool.filter(isHit);
+  state.hits = shown.length;
+
+  if(shown.length){
+    $("list").innerHTML = shown.map(cardHtml).join("");
+  }else if(favTab){
+    const pending = Object.keys(fav).filter(k => fav[k].legacy).length;
+    $("list").innerHTML = '<div class="empty">' + (pending
+      ? "旧版收藏只记录了 DOI，正在补全 " + pending + " 条…<br>也可以点右上角刷新一次"
+      : "还没有收藏<br>在卡片上点「☆ 收藏」，条目就会留在这里，不会被新抓取冲掉") + "</div>";
+  }else if(state.items.length){
+    $("list").innerHTML = '<div class="empty">没有命中的文献<br>共抓取 ' + pool.length + " 篇，可调整关键词、时间窗或期刊范围后重新抓取</div>";
+  }else{
+    $("list").innerHTML = '<div class="empty">还没有数据<br>点右上角 ⟳ 抓取最近 ' + prefs.days + " 天的文献</div>";
+  }
+
+  $("moreRow").style.display = (!favTab && state.crLoaded > 0 && state.crLoaded < state.crTotal) ? "block" : "none";
+  renderTabs();
   renderFoot();
 }
 
@@ -657,7 +728,9 @@ function renderFoot(){
   const fetched = visibleItems().length;
   const stale = !prefs.last || (Date.now() - prefs.last.ts > STALE_MS);
   let left;
-  if(state.items.length){
+  if(state.tab === "fav"){
+    left = "收藏 <b>" + favCount() + "</b> 篇";
+  }else if(state.items.length){
     left = "命中 <b>" + state.hits + "</b> 篇 · 抓取 <b>" + fetched + "</b> 篇" +
       (stale ? " · 建议刷新" : "");
   }else if(prefs.last){
@@ -665,16 +738,8 @@ function renderFoot(){
   }else{
     left = "点右上角 ⟳ 开始抓取";
   }
-  if(del.size){
-    left += ' · <button class="restore" id="restoreBtn" type="button">恢复 ' + del.size + " 条已删</button>";
-  }
   $("footLeft").innerHTML = left;
   $("footRight").textContent = prefs.last ? "更新 " + fmtWhen(prefs.last.ts) : "";
-  const rb = $("restoreBtn");
-  if(rb) rb.onclick = ()=>{
-    del.clear(); savePrefs();
-    renderList(); renderTop(); toast("已恢复全部删除的条目");
-  };
 }
 
 function setStatus(html){
@@ -719,6 +784,14 @@ async function runFetch(){
   await Promise.all(tasks);
 
   state.items = sortByDate(dedupe(state.items));
+
+  /* 旧版收藏只存了 DOI/key，这次抓到同一条就补全快照 */
+  let upgraded = 0;
+  state.items.forEach(it=>{
+    const k = favKey(it);
+    if(fav[k] && fav[k].legacy){ fav[k] = snapshot(it); upgraded++; }
+  });
+  if(upgraded) savePrefs();
   prefs.last = {
     ts: Date.now(),
     fetched: state.items.length,
@@ -823,6 +896,18 @@ $("seg").addEventListener("click", e=>{
   if(state.items.length) runFetch();
 });
 
+$("tabs").addEventListener("click", e=>{
+  const b = e.target.closest("button");
+  if(!b) return;
+  state.tab = b.dataset.tab || "all";
+  renderList();
+});
+
+$("restoreBtn").onclick = ()=>{
+  del.clear(); savePrefs();
+  renderList(); toast("已恢复全部删除的条目");
+};
+
 $("synSwitch").onclick = ()=>{ prefs.syn = !prefs.syn; savePrefs(); renderTop(); renderList(); };
 $("allSwitch").onclick = ()=>{ prefs.all = !prefs.all; savePrefs(); renderTop(); renderList(); };
 
@@ -832,7 +917,8 @@ function findItem(el){
   const card = el.closest(".card");
   if(!card) return null;
   const key = card.dataset.key;
-  return state.items.find(x => x.key === key) || null;
+  return state.items.find(x => x.key === key) ||
+    Object.keys(fav).map(k => fav[k]).find(x => x.key === key) || null;
 }
 
 $("list").addEventListener("click", async e=>{
@@ -859,6 +945,10 @@ $("list").addEventListener("click", async e=>{
       btn.disabled = false;
       card.querySelector(".kwchips").innerHTML = chipsFor(item)
         .map(c => '<span class="kwchip">' + escapeHtml(c) + "</span>").join("");
+      if(fav[favKey(item)] && item.abstract !== undefined){
+        fav[favKey(item)].abstract = item.abstract;
+        savePrefs();
+      }
     }
     body.removeAttribute("hidden");
     btn.textContent = "收起摘要 ▴";
@@ -866,23 +956,32 @@ $("list").addEventListener("click", async e=>{
   }
 
   if(e.target.closest(".act-fav")){
+    const k = favKey(item);
     const btn = card.querySelector(".act-fav");
-    if(fav.has(key)){
-      fav.delete(key); btn.classList.remove("on"); btn.textContent = "☆ 收藏";
+    if(fav[k]){
+      delete fav[k];
+      btn.classList.remove("on"); btn.textContent = "☆ 收藏";
       card.classList.remove("starred");
+      savePrefs();
+      toast("已取消收藏");
+      if(state.tab === "fav") renderList();
     }else{
-      fav.add(key); btn.classList.add("on"); btn.textContent = "★ 已收藏";
+      fav[k] = snapshot(item);
+      btn.classList.add("on"); btn.textContent = "★ 已收藏";
       card.classList.add("starred");
+      savePrefs();
+      toast("已加入收藏");
+      if(state.tab === "fav") renderList();
     }
-    savePrefs();
     return;
   }
 
   if(e.target.closest(".act-del")){
-    del.add(key); savePrefs();
-    card.remove();
-    state.items = state.items.filter(x => x !== item);
-    renderFoot();
+    const k = favKey(item);
+    del.add(k);
+    if(fav[k]) delete fav[k];
+    savePrefs();
+    renderList();
     return;
   }
 
@@ -914,9 +1013,41 @@ $("list").addEventListener("click", async e=>{
   }
 });
 
-/* 启动 */
+/* 旧版收藏只有 DOI：逐条向 Crossref 补题录，补完就能在「我的收藏」里正常显示 */
+async function backfillLegacyFavs(){
+  const keys = Object.keys(fav).filter(k => fav[k].legacy && /^10\./.test(k) && !/^10\.48550/i.test(k));
+  if(!keys.length) return;
+  let done = 0;
+  for(const k of keys.slice(0, 40)){
+    if(state.fetching) return;
+    try{
+      const d = await jsonFetch("https://api.crossref.org/works/" + encodeURIComponent(k), "Crossref 收藏补全", 2);
+      const msg = d && d.message;
+      if(msg && Array.isArray(msg.title) && msg.title.length){
+        fav[k] = {
+          key: k, doi: k,
+          title: tidy(msg.title[0]),
+          authors: fmtAuthors((msg.author || []).map(a => [a.given, a.family].filter(Boolean).join(" "))),
+          journal: tidy((msg["container-title"] || [])[0] || ""),
+          date: (((msg.issued && msg.issued["date-parts"] && msg.issued["date-parts"][0]) || []).map(pad2)).join("-"),
+          src: "crossref"
+        };
+        done++;
+      }else if(msg){
+        delete fav[k];
+      }
+    }catch(e){ /* 留着占位，下次再试 */ }
+    await sleep(280);
+  }
+  savePrefs();
+  renderList();
+  if(done) toast("已补全 " + done + " 条旧收藏");
+}
+
+/* ============ 启动 ============ */
 renderTop();
 renderList();
+backfillLegacyFavs();
 if("serviceWorker" in navigator){
   navigator.serviceWorker.register("sw.js").catch(()=>{});
 }
