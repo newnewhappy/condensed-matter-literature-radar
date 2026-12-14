@@ -13,19 +13,26 @@ h1{font-size:22px;margin-bottom:12px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
 input,button{padding:8px 10px;border:1px solid #ccc;border-radius:6px;font-size:14px}
 button{cursor:pointer;background:#2563eb;color:#fff;border:none}
+button:disabled{opacity:.55;cursor:default}
 button.secondary{background:#eee;color:#222}
 button.danger{background:#dc2626}
 button.share{background:#12b7f5}
-.tag{display:inline-block;padding:4px 8px;border:1px solid #cbd5e1;border-radius:99px;margin:4px;font-size:13px;cursor:pointer}
+.tag{display:inline-block;padding:4px 8px;border:1px solid #cbd5e1;border-radius:99px;margin:4px;font-size:13px;cursor:pointer;user-select:none}
 .tag.active{background:#2563eb;color:#fff;border-color:#2563eb}
 .tag.custom{border-style:dashed}
 .item{border-bottom:1px solid #e5e7eb;padding:14px 0}
-.title{font-weight:bold;font-size:16px;cursor:pointer;color:#111}
+.title{font-weight:bold;font-size:16px;cursor:pointer;color:#111;line-height:1.45}
 .meta{font-size:13px;color:#666;margin:6px 0}
 .action-bar{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
-.summary{margin-top:8px;padding:10px;background:#f8fafc;border-radius:8px;line-height:1.6}
+.summary{margin-top:8px;padding:10px;background:#f8fafc;border-radius:8px;line-height:1.6;white-space:pre-wrap}
 .hit{background:#fef08a}
-#status{margin:8px 0;color:#444;font-size:14px}
+mark{background:#ffe066;color:inherit;padding:0 1px;border-radius:2px}
+#status{margin:8px 0;color:#444;font-size:14px;line-height:1.5}
+#status .err{color:#b91c1c;display:block}
+#moreRow{display:none;margin:16px 0 32px}
+#moreBtn{width:100%}
+#toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#111;color:#fff;padding:10px 16px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .25s;pointer-events:none;z-index:9}
+#toast.show{opacity:.92}
 </style>
 </head>
 <body>
@@ -50,214 +57,512 @@ button.share{background:#12b7f5}
   <div id="status"></div>
 </div>
 <div id="list"></div>
+<div id="moreRow"><button id="moreBtn" class="secondary">加载更多</button></div>
+<div id="toast"></div>
 
 <script>
-const STORAGE_KEYS = {
-  fav: "litRadarFav",
-  del: "litRadarDel",
-  journals: "litRadarJournals"
-};
+"use strict";
+
+/* ---------- 常量 ---------- */
+const STORAGE_KEYS = { fav:"litRadarFav", del:"litRadarDel", journals:"litRadarJournals" };
+const PAGE_SIZE = 100;          // Crossref 每页条数
+const ARXIV_LIMIT = 50;         // arXiv(OpenAlex) 取最新多少条
+const DAY = 86400000;
+const sleep = ms => new Promise(r=>setTimeout(r, ms));
+
+/* npj Spintronics 的正确 eISSN 是 2948-2119（旧版写的 2055-4742 查不到任何文章） */
 const defaultJournals = [
-  {name:"arXiv cond-mat",issn:"arxiv",active:true},
-  {name:"PRL",issn:"0031-9007",active:true},
-  {name:"PRB",issn:"2469-9950",active:true},
-  {name:"PRX",issn:"2160-3308",active:true},
-  {name:"APL",issn:"0003-6951",active:true},
-  {name:"JAP",issn:"0021-8979",active:true},
-  {name:"Nat Phys",issn:"1745-2473",active:true},
-  {name:"Nat Mater",issn:"1476-1122",active:true},
-  {name:"Nano Lett",issn:"1530-6984",active:true},
-  {name:"npj Spintronics",issn:"2055-4742",active:true}
+  { name:"arXiv cond-mat", src:"openalex", active:true },
+  { name:"PRL", issns:["0031-9007"], active:true },
+  { name:"PRB", issns:["2469-9950"], active:true },
+  { name:"PRX", issns:["2160-3308"], active:true },
+  { name:"APL", issns:["0003-6951"], active:true },
+  { name:"JAP", issns:["0021-8979"], active:true },
+  { name:"Nat Phys", issns:["1745-2473"], active:true },
+  { name:"Nat Mater", issns:["1476-1122"], active:true },
+  { name:"Nano Lett", issns:["1530-6984"], active:true },
+  { name:"npj Spintronics", issns:["2948-2119"], active:true }
 ];
 
-let journals = JSON.parse(localStorage.getItem(STORAGE_KEYS.journals)) || defaultJournals;
-let fav = new Set(JSON.parse(localStorage.getItem(STORAGE_KEYS.fav) || "[]"));
-let del = new Set(JSON.parse(localStorage.getItem(STORAGE_KEYS.del) || "[]"));
-let summaryCache = {};
+/* ---------- 状态 ---------- */
+const state = {
+  items: [], kw: [], days: 30,
+  crTotal: 0, crLoaded: 0, arxivCount: 0,
+  fetching: false
+};
+
+/* ---------- 本地存储 ---------- */
+function loadJournals(){
+  let raw = null;
+  try { raw = JSON.parse(localStorage.getItem(STORAGE_KEYS.journals)); } catch(e){}
+  if(!Array.isArray(raw) || !raw.length) return defaultJournals.map(j=>Object.assign({}, j));
+  const out = [];
+  let hasArxiv = false;
+  raw.forEach(j=>{
+    if(!j || !j.name) return;
+    if(j.src === "openalex" || j.issn === "arxiv" || /arxiv/i.test(j.name)){
+      if(hasArxiv) return;
+      hasArxiv = true;
+      out.push({ name:j.name, src:"openalex", active:j.active !== false });
+      return;
+    }
+    let issns = Array.isArray(j.issns) ? j.issns.slice() : [];
+    if(!issns.length && j.issn && j.issn !== "arxiv") issns = [String(j.issn)];
+    if(/npj\s*spintronics/i.test(j.name)) issns = ["2948-2119"];
+    if(!issns.length) return;
+    out.push({ name:j.name, issns, active:j.active !== false, custom:!!j.custom });
+  });
+  if(!hasArxiv) out.unshift({ name:"arXiv cond-mat", src:"openalex", active:true });
+  return out.length ? out : defaultJournals.map(j=>Object.assign({}, j));
+}
+
+let journals = loadJournals();
+const fav = new Set(JSON.parse(localStorage.getItem(STORAGE_KEYS.fav) || "[]"));
+const del = new Set(JSON.parse(localStorage.getItem(STORAGE_KEYS.del) || "[]"));
 
 function save(){
-  localStorage.setItem(STORAGE_KEYS.journals,JSON.stringify(journals));
-  localStorage.setItem(STORAGE_KEYS.fav,JSON.stringify([...fav]));
-  localStorage.setItem(STORAGE_KEYS.del,JSON.stringify([...del]));
+  localStorage.setItem(STORAGE_KEYS.journals, JSON.stringify(journals));
+  localStorage.setItem(STORAGE_KEYS.fav, JSON.stringify([...fav]));
+  localStorage.setItem(STORAGE_KEYS.del, JSON.stringify([...del]));
 }
+
+/* ---------- 小工具 ---------- */
+function decodeEntities(s){
+  return String(s)
+    .replace(/&nbsp;/g, " ")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&#x27;/gi, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+/* Crossref 标题里常混入 <jats:*> / MathML 标签与换行，清掉 */
+function tidy(s){
+  if(!s) return "";
+  let t = String(s).replace(/<[^>]*>/g, " ");
+  t = decodeEntities(t);
+  return t.replace(/\s+/g, " ").trim();
+}
+
+function escapeHtml(s){
+  return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
+}
+
+function dayStart(days){
+  return new Date(Date.now() - days*DAY).toISOString().slice(0, 10);
+}
+
+function pad2(n){ n = String(n); return n.length < 2 ? "0" + n : n; }
+
+/* 作者只显示前 5 位，避免 PRB 那种十几位作者刷屏 */
+function fmtAuthors(list){
+  const names = (list || []).filter(Boolean);
+  if(names.length <= 5) return names.join(", ");
+  return names.slice(0, 5).join(", ") + " 等 " + names.length + " 人";
+}
+
+function toast(msg){
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(()=>el.classList.remove("show"), 1800);
+}
+
+function setStatus(html){ document.getElementById("status").innerHTML = html; }
+function setMoreVisible(v){ document.getElementById("moreRow").style.display = v ? "block" : "none"; }
+
+function matchKeyword(title, abstract, kwList){
+  const all = (String(title||"") + " " + String(abstract||"")).toLowerCase();
+  return kwList.some(k => all.indexOf(k.toLowerCase()) >= 0);
+}
+
+function highlightTitle(title, kwList){
+  let html = escapeHtml(title);
+  kwList.slice().sort((a, b) => b.length - a.length).forEach(k=>{
+    if(!k) return;
+    const safe = k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    html = html.replace(new RegExp(safe, "gi"), m => "<mark>" + m + "</mark>");
+  });
+  return html;
+}
+
+/* ---------- 网络层：带重试 ---------- */
+async function jsonFetch(url, label, tries){
+  tries = tries || 3;
+  let lastErr = null;
+  for(let attempt = 0; attempt < tries; attempt++){
+    try{
+      const res = await fetch(url, { cache: "no-store", headers: { Accept: "application/json" } });
+      if(res.ok) return await res.json();
+      const status = res.status;
+      if(status === 429 || status === 503 || status === 509 || status >= 500){
+        lastErr = new Error((label || "") + " 被限流或服务繁忙（HTTP " + status + "），已自动重试");
+        await sleep(attempt === 0 ? 2500 : 6000);
+        continue;
+      }
+      let detail = "";
+      try { detail = (await res.text()).slice(0, 100); } catch(e){}
+      lastErr = new Error((label || "") + " 请求失败（HTTP " + status + "）" + (detail ? " " + detail : ""));
+      if(status === 400 || status === 401 || status === 403 || status === 404) break;
+    }catch(e){
+      lastErr = new Error((label || "") + " 网络异常：" + (e && e.message ? e.message : String(e)));
+      await sleep(1500 * (attempt + 1));
+    }
+  }
+  throw lastErr || new Error((label || "") + " 请求失败");
+}
+
+/* ---------- 数据源 URL ---------- */
+function buildCrossrefUrl(issns, days, offset){
+  const filter = ["from-pub-date:" + dayStart(days)]
+    .concat(issns.map(i => "issn:" + i))
+    .join(",");
+  return "https://api.crossref.org/works?filter=" + filter +
+    "&rows=" + PAGE_SIZE +
+    "&sort=published&order=desc" +
+    "&offset=" + (offset || 0) +
+    "&select=DOI,title,author,container-title,published";
+}
+
+function buildArxivUrl(days){
+  const filter = "primary_location.source.issn:2331-8422" +
+    ",primary_topic.subfield.id:3104" +
+    ",from_publication_date:" + dayStart(days);
+  return "https://api.openalex.org/works?filter=" + filter +
+    "&per-page=" + ARXIV_LIMIT +
+    "&sort=publication_date:desc" +
+    "&select=id,doi,title,publication_date,authorships,primary_location";
+}
+
+/* ---------- 归一化 ---------- */
+function toCrossrefItem(it){
+  if(!it) return null;
+  const doi = String(it.DOI || "").toLowerCase();
+  const parts = (it.published && it.published["date-parts"] && it.published["date-parts"][0]) || [];
+  const date = parts.filter(x => x != null).map((v, i) => i === 0 ? String(v) : pad2(v)).join("-");
+  return {
+    key: doi || ("cr-" + Math.random().toString(36).slice(2)),
+    doi: doi,
+    src: "crossref",
+    title: tidy(it.title && it.title[0]) || "(无标题)",
+    authors: fmtAuthors((it.author || []).map(a => a.family || a.name || "")),
+    journal: tidy((it["container-title"] || [])[0] || ""),
+    date: date
+  };
+}
+
+function toOpenAlexItem(w){
+  if(!w) return null;
+  const doi = String(w.doi || "").replace(/^https?:\/\/(dx\.)?doi\.org\//i, "").toLowerCase();
+  const loc = w.primary_location || {};
+  const src = loc.source || {};
+  const name = src.display_name || src.host_organization_name || "arXiv";
+  const oaId = w.id ? String(w.id).split("/").pop() : "";
+  return {
+    key: doi || oaId || ("oa-" + Math.random().toString(36).slice(2)),
+    doi: doi,
+    oaId: oaId,
+    src: "openalex",
+    title: tidy(w.title) || "(无标题)",
+    authors: (w.authorships || []).map(a => a.author && a.author.display_name).filter(Boolean).join(", "),
+    journal: tidy(name),
+    date: w.publication_date || ""
+  };
+}
+
+function invertToText(inv){
+  if(!inv) return "";
+  const words = [];
+  Object.keys(inv).forEach(w => {
+    (inv[w] || []).forEach(p => { words[p] = w; });
+  });
+  return words.filter(Boolean).join(" ").trim();
+}
+
+/* ---------- 抓取 ---------- */
+async function fetchCrossrefPage(issns, days, offset){
+  const d = await jsonFetch(buildCrossrefUrl(issns, days, offset), "Crossref");
+  const msg = (d && d.message) || {};
+  const items = (msg.items || []).map(toCrossrefItem).filter(Boolean);
+  return { items, total: msg["total-results"] || 0 };
+}
+
+async function fetchArxiv(days){
+  const d = await jsonFetch(buildArxivUrl(days), "arXiv(OpenAlex)");
+  return ((d && d.results) || []).map(toOpenAlexItem).filter(Boolean);
+}
+
+async function loadAbstract(item){
+  if(item.abstract !== undefined) return item.abstract;
+  let abs = "";
+  try{
+    if(item.src === "crossref" && item.doi){
+      const d = await jsonFetch("https://api.crossref.org/works/" + encodeURIComponent(item.doi), "Crossref 摘要", 2);
+      abs = tidy((d && d.message && d.message.abstract) || "");
+    }else if(item.src === "openalex" && item.oaId){
+      const d = await jsonFetch("https://api.openalex.org/works/" + encodeURIComponent(item.oaId) + "?select=abstract_inverted_index", "OpenAlex 摘要", 2);
+      abs = invertToText(d && d.abstract_inverted_index);
+    }
+  }catch(e){ abs = ""; }
+  item.abstract = abs;
+  return abs;
+}
+
+function activeCrossrefIssns(){
+  const out = [];
+  journals.forEach(j => {
+    if(j.active && j.src !== "openalex" && j.issns) out.push(...j.issns);
+  });
+  return out;
+}
+
+function dedupe(items){
+  const seen = new Set();
+  return items.filter(it=>{
+    const k = it.doi || it.key;
+    if(seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+function sortByDate(items){
+  return items.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+}
+
+async function runFetch(){
+  if(state.fetching) return;
+  state.fetching = true;
+  const mainBtn = document.getElementById("fetchBtn");
+  mainBtn.disabled = true; mainBtn.textContent = "抓取中…";
+  state.items = []; state.crTotal = 0; state.crLoaded = 0; state.arxivCount = 0;
+  state.kw = document.getElementById("kw").value.split(",").map(s => s.trim()).filter(Boolean);
+  state.days = Number(document.getElementById("days").value) || 30;
+  document.getElementById("list").innerHTML = "";
+  setMoreVisible(false);
+  setStatus("正在抓取…");
+
+  const issns = activeCrossrefIssns();
+  const useArxiv = journals.some(j => j.active && j.src === "openalex");
+  const errors = [];
+  const tasks = [];
+
+  if(issns.length){
+    tasks.push(
+      fetchCrossrefPage(issns, state.days, 0).then(r=>{
+        state.items = state.items.concat(r.items);
+        state.crTotal = r.total;
+        state.crLoaded = r.items.length;
+      }).catch(e => { errors.push("Crossref 期刊：" + e.message); })
+    );
+  }else{
+    errors.push("没有启用任何 Crossref 期刊");
+  }
+
+  if(useArxiv){
+    tasks.push(
+      fetchArxiv(state.days).then(items=>{
+        state.items = state.items.concat(items);
+        state.arxivCount = items.length;
+      }).catch(e => { errors.push("arXiv：" + e.message); })
+    );
+  }
+
+  await Promise.all(tasks);
+
+  state.items = sortByDate(dedupe(state.items));
+  renderList();
+  state.fetching = false;
+  mainBtn.disabled = false; mainBtn.textContent = "抓取";
+  updateStatus(errors);
+}
+
+async function loadMore(){
+  if(state.fetching) return;
+  const issns = activeCrossrefIssns();
+  if(!issns.length || state.crLoaded >= state.crTotal) return;
+  state.fetching = true;
+  const btn = document.getElementById("moreBtn");
+  btn.disabled = true; btn.textContent = "加载中…";
+  try{
+    const r = await fetchCrossrefPage(issns, state.days, state.crLoaded);
+    state.items = sortByDate(dedupe(state.items.concat(r.items)));
+    state.crLoaded += r.items.length;
+    state.crTotal = r.total || state.crTotal;
+    renderList();
+    updateStatus([]);
+  }catch(e){
+    updateStatus(["加载更多失败：" + e.message]);
+  }finally{
+    state.fetching = false;
+    btn.disabled = false; btn.textContent = "加载更多";
+  }
+}
+
+function updateStatus(errors){
+  errors = errors || [];
+  const parts = [];
+  if(state.crTotal){
+    parts.push("Crossref：已载入 " + Math.min(state.crLoaded, state.crTotal) + " / " + state.crTotal + " 条");
+  }else if(!errors.some(e => e.indexOf("Crossref") === 0)){
+    parts.push("Crossref：0 条");
+  }
+  if(journals.some(j => j.active && j.src === "openalex")){
+    parts.push("arXiv：" + state.arxivCount + " 条（最新 " + ARXIV_LIMIT + " 条）");
+  }
+  const visible = state.items.filter(it => !del.has(it.doi || it.key)).length;
+  let html = "共 " + visible + " 条 · " + parts.join(" · ");
+  if(errors.length){
+    html += errors.map(e => '<span class="err">⚠ ' + escapeHtml(e) + "</span>").join("");
+  }
+  setStatus(html);
+  setMoreVisible(state.crLoaded > 0 && state.crLoaded < state.crTotal);
+}
+
+/* ---------- 渲染 ---------- */
+function renderList(){
+  const wrap = document.getElementById("list");
+  const kw = state.kw;
+  const html = state.items
+    .filter(it => !del.has(it.doi || it.key))
+    .map(it=>{
+      const hit = kw.length && matchKeyword(it.title, it.abstract, kw);
+      const isFav = fav.has(it.doi || it.key);
+      const link = it.doi ? "https://doi.org/" + it.doi : "#";
+      const meta = [it.authors, it.journal, it.date].filter(Boolean).join(" | ");
+      return '<div class="item' + (hit ? " hit" : "") + '" data-key="' + escapeHtml(it.key) + '">' +
+        '<div class="title">' + highlightTitle(it.title, kw) + "</div>" +
+        '<div class="meta">' + escapeHtml(meta) + "</div>" +
+        '<div class="action-bar">' +
+          '<button class="secondary summaryBtn">展开摘要</button>' +
+          '<button class="secondary favBtn">' + (isFav ? "★收藏" : "☆收藏") + "</button>" +
+          '<button class="danger delBtn">删除</button>' +
+          '<button class="share shareBtn">分享</button>' +
+          '<a href="' + link + '" target="_blank" rel="noopener"><button class="secondary">原文</button></a>' +
+        "</div>" +
+        '<div class="summary" style="display:none"></div>' +
+      "</div>";
+    }).join("");
+  wrap.innerHTML = html;
+}
+
+function findItem(el){
+  const item = el.closest(".item");
+  if(!item) return null;
+  const key = item.dataset.key;
+  return state.items.find(x => x.key === key) || null;
+}
+
+/* ---------- 事件 ---------- */
+document.getElementById("list").addEventListener("click", async function(e){
+  const btn = e.target.closest("button");
+  if(!btn) return;
+  const wrap = e.target.closest(".item");
+  const item = findItem(e.target);
+  if(!wrap || !item) return;
+  const key = item.doi || item.key;
+
+  if(btn.classList.contains("summaryBtn")){
+    const sum = wrap.querySelector(".summary");
+    const open = sum.style.display === "block";
+    if(open){
+      sum.style.display = "none";
+      btn.textContent = "展开摘要";
+      return;
+    }
+    if(!sum.dataset.loaded){
+      btn.disabled = true; btn.textContent = "加载中…";
+      const abs = await loadAbstract(item);
+      sum.textContent = abs || "该条目未提供摘要（出版商未公开）。";
+      sum.dataset.loaded = "1";
+      btn.disabled = false;
+      if(abs && state.kw.length && matchKeyword(item.title, abs, state.kw)) wrap.classList.add("hit");
+    }
+    sum.style.display = "block";
+    btn.textContent = "收起摘要";
+    return;
+  }
+
+  if(btn.classList.contains("favBtn")){
+    if(fav.has(key)){ fav.delete(key); btn.textContent = "☆收藏"; }
+    else { fav.add(key); btn.textContent = "★收藏"; }
+    save();
+    return;
+  }
+
+  if(btn.classList.contains("delBtn")){
+    del.add(key); save(); wrap.remove(); updateStatus([]);
+    return;
+  }
+
+  if(btn.classList.contains("shareBtn")){
+    const link = item.doi ? "https://doi.org/" + item.doi : "";
+    const text = item.title + (link ? "\n" + link : "");
+    if(navigator.share){
+      try{ await navigator.share({ title:item.title, text:text, url:link || undefined }); }
+      catch(err){ /* 用户取消 */ }
+    }else if(navigator.clipboard && navigator.clipboard.writeText){
+      try{ await navigator.clipboard.writeText(text); toast("已复制到剪贴板"); }
+      catch(err){ toast("复制失败，请手动选择"); }
+    }else{
+      toast("当前环境不支持分享");
+    }
+  }
+});
+
+document.getElementById("fetchBtn").onclick = runFetch;
+document.getElementById("moreBtn").onclick = loadMore;
+document.getElementById("resetDel").onclick = ()=>{
+  del.clear(); save();
+  if(state.items.length) { renderList(); updateStatus([]); toast("已恢复全部删除的条目"); }
+  else runFetch();
+};
+
+document.getElementById("addIssn").onclick = async function(){
+  const input = document.getElementById("issnInput");
+  const issn = input.value.trim();
+  if(!issn) return;
+  const btn = this;
+  btn.disabled = true; btn.textContent = "查询中…";
+  try{
+    const d = await jsonFetch("https://api.crossref.org/journals/" + encodeURIComponent(issn), "Crossref 期刊查询", 2);
+    const name = tidy(d && d.message && d.message.title) || issn;
+    journals.push({ name, issns:[issn], active:true, custom:true });
+    save(); renderJournals(); input.value = "";
+    toast("已添加：" + name);
+  }catch(e){
+    toast("未找到该 ISSN（" + e.message + "）");
+  }finally{
+    btn.disabled = false; btn.textContent = "加刊";
+  }
+};
 
 function renderJournals(){
   const wrap = document.getElementById("journalTags");
   wrap.innerHTML = "";
-  journals.forEach((j,idx)=>{
+  journals.forEach((j, idx)=>{
     const el = document.createElement("span");
-    el.className = "tag " + (j.active ? "active" : "") + (j.custom ? " custom" : "");
+    el.className = "tag" + (j.active ? " active" : "") + (j.custom ? " custom" : "");
     el.textContent = j.name;
-    el.onclick = ()=>{
-      j.active = !j.active;
-      save(); renderJournals();
-    }
+    el.onclick = ()=>{ j.active = !j.active; save(); renderJournals(); };
     if(j.custom){
-      const close = document.createElement("span");
-      close.textContent = " ×";
-      close.onclick = e=>{
-        e.stopPropagation();
-        journals.splice(idx,1); save(); renderJournals();
-      }
-      el.appendChild(close);
+      const x = document.createElement("span");
+      x.textContent = " ×";
+      x.onclick = ev=>{ ev.stopPropagation(); journals.splice(idx, 1); save(); renderJournals(); };
+      el.appendChild(x);
     }
     wrap.appendChild(el);
-  })
+  });
 }
 
-function setStatus(text){
-  document.getElementById("status").innerText = text;
-}
-
-function matchKeyword(title,abstract,kwList){
-  const all = (title + " " + (abstract||"")).toLowerCase();
-  return kwList.some(k=>all.includes(k.toLowerCase()));
-}
-
-async function fetchCrossref(issn,days){
-  const now = new Date();
-  const start = new Date(now - days*24*3600*1000).toISOString().split("T")[0];
-  const url = `https://api.crossref.org/works?filter=from-pub-date:${start},issn:${issn}&rows=100`;
-  const res = await fetch(url);
-  if(!res.ok) throw new Error("crossref fail");
-  const d = await res.json();
-  return d.message.items || [];
-}
-
-async function fetchArxivCondMat(days){
-  const now = new Date();
-  const start = new Date(now - days*24*3600*1000).toISOString().split("T")[0];
-  const url = `https://api.openalex.org/works?filter=primary_topic.field.id:fields-of-study:physics,publication_date:${start}-*`;
-  const res = await fetch(url);
-  if(!res.ok) throw new Error("openalex fail");
-  const d = await res.json();
-  return d.results || [];
-}
-
-async function getSummary(item){
-  if(summaryCache[item.DOI]) return summaryCache[item.DOI];
-  let abs = "";
-  if(item.abstract) abs = item.abstract;
-  summaryCache[item.DOI] = abs;
-  return abs;
-}
-
-function renderItem(item,kwList){
-  const doi = item.DOI || item.id;
-  if(del.has(doi)) return "";
-  const title = item.title?.[0] || "No title";
-  const author = item.author?.map(a=>a.family).join(", ") || "";
-  const journal = item["container-title"]?.[0] || "";
-  const date = item["published"]?.["date-parts"]?.[0]?.join("-") || "";
-  const link = `https://doi.org/${doi}`;
-  const hit = matchKeyword(title,item.abstract,kwList);
-  const favFlag = fav.has(doi);
-  return `
-  <div class="item ${hit?"hit":""}" data-doi="${doi}">
-    <div class="title">${title}</div>
-    <div class="meta">${author} | ${journal} | ${date}</div>
-    <div class="action-bar">
-      <button class="secondary summaryBtn">展开摘要</button>
-      <button class="secondary favBtn">${favFlag?"★收藏":"☆收藏"}</button>
-      <button class="danger delBtn">删除</button>
-      <button class="share shareBtn">分享</button>
-      <a href="${link}" target="_blank"><button class="secondary">原文</button></a>
-    </div>
-    <div class="summary" style="display:none"></div>
-  </div>
-  `
-}
-
-async function runFetch(){
-  const kwText = document.getElementById("kw").value.trim();
-  const kwList = kwText.split(",").map(x=>x.trim()).filter(x=>x);
-  const days = Number(document.getElementById("days").value);
-  const listWrap = document.getElementById("list");
-  listWrap.innerHTML = "";
-  setStatus("正在抓取...");
-  const activeJournals = journals.filter(j=>j.active);
-  let allItems = [];
-  for(const j of activeJournals){
-    try{
-      if(j.issn === "arxiv"){
-        const arr = await fetchArxivCondMat(days);
-        allItems = allItems.concat(arr);
-      }else{
-        const arr = await fetchCrossref(j.issn,days);
-        allItems = allItems.concat(arr);
-      }
-    }catch(e){
-      setStatus(`${j.name} 抓取失败：${e.message}`);
-    }
-  }
-  allItems = allItems.filter((v,i,a)=>a.findIndex(x=>x.DOI === v.DOI) === i);
-  allItems.sort((a,b)=>new Date(b.published?.["date-parts"]?.[0]?.join("-")) - new Date(a.published?.["date-parts"]?.[0]?.join("-")));
-  listWrap.innerHTML = allItems.map(x=>renderItem(x,kwList)).join("");
-  setStatus(`完成，共 ${allItems.length} 条`);
-
-  document.querySelectorAll(".summaryBtn").forEach(btn=>{
-    btn.onclick = async function(){
-      const wrap = this.closest(".item");
-      const sumDom = wrap.querySelector(".summary");
-      const doi = wrap.dataset.doi;
-      const item = allItems.find(x=>(x.DOI||x.id) === doi);
-      if(sumDom.style.display === "none"){
-        const abs = await getSummary(item);
-        sumDom.innerText = abs || "出版商未开放摘要";
-        sumDom.style.display = "block";
-        this.innerText = "收起摘要";
-      }else{
-        sumDom.style.display = "none";
-        this.innerText = "展开摘要";
-      }
-    }
-  })
-  document.querySelectorAll(".favBtn").forEach(btn=>{
-    btn.onclick = function(){
-      const doi = this.closest(".item").dataset.doi;
-      if(fav.has(doi)){ fav.delete(doi); this.innerText="☆收藏"; }
-      else { fav.add(doi); this.innerText="★收藏"; }
-      save();
-    }
-  })
-  document.querySelectorAll(".delBtn").forEach(btn=>{
-    btn.onclick = function(){
-      const doi = this.closest(".item").dataset.doi;
-      del.add(doi); save(); this.closest(".item").remove();
-    }
-  })
-  document.querySelectorAll(".shareBtn").forEach(btn=>{
-    btn.onclick = function(){
-      const wrap = this.closest(".item");
-      const title = wrap.querySelector(".title").innerText;
-      const link = wrap.querySelector("a").href;
-      const text = `${title}\n${link}`;
-      if(navigator.share) navigator.share({title,text,url:link});
-      else navigator.clipboard.writeText(text);
-      alert("已复制分享内容");
-    }
-  })
-}
-
-document.getElementById("fetchBtn").onclick = runFetch;
-document.getElementById("resetDel").onclick = ()=>{ del.clear(); save(); runFetch(); }
-document.getElementById("addIssn").onclick = async ()=>{
-  const issn = document.getElementById("issnInput").value.trim();
-  if(!issn) return;
-  try{
-    const res = await fetch(`https://api.crossref.org/journals/${issn}`);
-    const d = await res.json();
-    const name = d.message.title || issn;
-    journals.push({name,issn,active:true,custom:true});
-    save(); renderJournals();
-  }catch{
-    alert("ISSN 未找到");
-  }
-}
-
+/* ---------- 启动 ---------- */
 renderJournals();
+setStatus("点「抓取」开始。关键词用于高亮标题命中的条目。");
 if("serviceWorker" in navigator){
-  navigator.serviceWorker.register("sw.js").catch(e=>console.log(e));
+  navigator.serviceWorker.register("sw.js").catch(()=>{});
 }
 </script>
 </body>
