@@ -1,4 +1,4 @@
-const CACHE_NAME = "litRadar-v15";
+const CACHE_NAME = "litRadar-v17";
 const assets = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png", "./icon-180.png"];
 
 self.addEventListener("install", event=>{
@@ -24,6 +24,9 @@ self.addEventListener("fetch", event=>{
     return;
   }
 
+  // 每日数据文件：永远走网络，避免读到旧的一份
+  if(url.pathname.indexOf("/data/") >= 0) return;
+
   const isDoc = req.mode === "navigate" || /\.(html|js|json)$/i.test(url.pathname) || url.pathname.endsWith("/");
 
   // 页面本体：网络优先，失败回退缓存 —— 这样更新完刷新即可生效
@@ -41,7 +44,6 @@ self.addEventListener("fetch", event=>{
   // 图标等静态资源：缓存优先
   event.respondWith(caches.match(req).then(r=>r || fetch(req)));
 });
-
 
 
 
