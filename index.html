@@ -120,6 +120,7 @@ input:focus{border-color:#c9c2b0;background:var(--card)}
 .badge{background:var(--navy-2);color:#fff;border-radius:7px;padding:5px 9px;font-size:12.5px;font-weight:600;letter-spacing:.01em;line-height:1.15}
 .date{color:var(--muted);font-size:14px}
 .kwchip{border:1px solid var(--card-line);color:#6f7381;border-radius:7px;padding:4px 9px;font-size:13px;line-height:1.15}
+.kwchip.abs{border-style:dashed;color:#8a7a52;background:var(--soft)}
 .card-title{margin:11px 0 0;font-size:18.5px;font-weight:500;line-height:1.5;color:#1d2333;word-break:break-word}
 mark{background:var(--mark);color:inherit;padding:0 1px;border-radius:3px}
 .authors{margin-top:9px;color:var(--muted);font-size:14.5px;line-height:1.5}
@@ -511,9 +512,15 @@ function chipsFor(item){
 
 function isHit(item){
   if(!prefs.kws.length) return true;
-  const chips = chipsFor(item);
+  const chips = item.chips || chipsFor(item);
   if(prefs.all) return chips.length === prefs.kws.length;
   return chips.length > 0;
+}
+
+/* 标题里到底有没有命中词：用来区分「标题命中」和「只有摘要里出现」 */
+function termsInTitle(item){
+  const t = (item.title || "").toLowerCase();
+  return prefs.kws.filter(kw => termsFor(kw).some(x => t.indexOf(x) >= 0));
 }
 
 function highlightTitle(title){
@@ -564,7 +571,7 @@ function buildArxivUrl(days){
     ",from_publication_date:" + dayStart(days);
   return "https://api.openalex.org/works?filter=" + filter +
     "&per-page=" + ARXIV_LIMIT + "&sort=publication_date:desc" +
-    "&select=id,doi,title,publication_date,authorships,primary_location";
+    "&select=id,doi,title,publication_date,authorships,primary_location,abstract_inverted_index";
 }
 
 function toCrossrefItem(it){
@@ -595,7 +602,8 @@ function toOpenAlexItem(w){
     title: tidy(w.title) || "(无标题)",
     authors: fmtAuthors((w.authorships || []).map(a => a.author && a.author.display_name)),
     journal: tidy(src.display_name || src.host_organization_name || "arXiv"),
-    date: w.publication_date || ""
+    date: w.publication_date || "",
+    abstract: invertToText(w.abstract_inverted_index) || undefined
   };
 }
 
@@ -615,6 +623,42 @@ async function fetchCrossrefPage(issns, days, offset){
 async function fetchArxiv(days){
   const d = await jsonFetch(buildArxivUrl(days), "arXiv(OpenAlex)");
   return ((d && d.results) || []).map(toOpenAlexItem).filter(Boolean);
+}
+
+/* Crossref 的摘要覆盖率只有两成多（APS 系基本为 0），改用 OpenAlex 按 ISSN 批量补齐。
+   OpenAlex 的 OR 只支持同一字段，所以 ISSN 用 | 连接、日期用逗号。 */
+async function fetchOpenAlexAbstracts(issns, days){
+  const filter = "primary_location.source.issn:" + issns.join("|") +
+    ",from_publication_date:" + dayStart(days);
+  const url = "https://api.openalex.org/works?filter=" + filter +
+    "&per-page=200&sort=publication_date:desc" +
+    "&select=doi,abstract_inverted_index";
+  const d = await jsonFetch(url, "OpenAlex 摘要", 2);
+  const map = {};
+  ((d && d.results) || []).forEach(w=>{
+    const doi = String(w.doi || "").replace(/^https?:\/\/(dx\.)?doi\.org\//i, "").toLowerCase();
+    if(!doi) return;
+    const txt = invertToText(w.abstract_inverted_index);
+    if(txt) map[doi] = txt;
+  });
+  return map;
+}
+
+/* 补摘要 → 重算命中词 → 标出「只有摘要里命中」的条目 */
+async function enrichAbstracts(issns){
+  if(!issns || !issns.length) return 0;
+  let map = {};
+  try{ map = await fetchOpenAlexAbstracts(issns, prefs.days); }catch(e){ map = {}; }
+  let n = 0;
+  state.items.forEach(it=>{
+    if(it.abstract === undefined && it.doi && map[it.doi]) it.abstract = map[it.doi];
+    if(it.abstract) n++;
+  });
+  state.items.forEach(it=>{
+    it.chips = chipsFor(it);
+    it.hitByAbs = it.chips.length > 0 && termsInTitle(it).length === 0;
+  });
+  return n;
 }
 
 async function loadAbstract(item){
@@ -771,19 +815,23 @@ function renderTop(){
 
 function cardHtml(item){
   const key = favKey(item);
-  const chips = chipsFor(item);
+  const chips = item.chips || chipsFor(item);
   const starred = isFav(key);
   const open = item.abstract !== undefined;
-  const absText = open ? (item.abstract || "该条目未提供摘要（出版商未公开）。") : "";
+  const none = open && !item.abstract;
+  const absText = none
+    ? "该刊没有公开摘要（出版商未存入 Crossref / OpenAlex），可以直接点「原文 ↗」查看。"
+    : (item.abstract || "");
+  const absChip = item.hitByAbs ? '<span class="kwchip abs" title="标题里没有这个词，只在摘要中出现">摘要中提及</span>' : "";
   return '<article class="card' + (starred ? " starred" : "") + '" data-key="' + escapeHtml(item.key) + '">' +
       '<div class="card-head">' +
         '<span class="badge">' + escapeHtml(journalShort(item.journal)) + "</span>" +
         '<span class="date">' + escapeHtml(item.date) + "</span>" +
-        '<span class="kwchips">' + chips.map(c => '<span class="kwchip">' + escapeHtml(c) + "</span>").join("") + "</span>" +
+        '<span class="kwchips">' + chips.map(c => '<span class="kwchip">' + escapeHtml(c) + "</span>").join("") + absChip + "</span>" +
       "</div>" +
       '<h2 class="card-title">' + highlightTitle(item.title) + "</h2>" +
       (item.authors ? '<div class="authors">' + escapeHtml(item.authors) + "</div>" : "") +
-      '<button class="abs-toggle" type="button">' + (open ? "收起摘要 ▴" : "点击载入摘要 ▾") + "</button>" +
+      '<button class="abs-toggle" type="button">' + (open ? (none ? "无公开摘要 ▴" : "收起摘要 ▴") : "点击载入摘要 ▾") + "</button>" +
       '<div class="abs-body"' + (open ? "" : " hidden") + ">" + escapeHtml(absText) + "</div>" +
       '<div class="actions">' +
         '<a class="btn" href="' + (item.doi ? "https://doi.org/" + item.doi : "#") + '" target="_blank" rel="noopener">原文 ↗</a>' +
@@ -838,7 +886,9 @@ function renderFoot(){
   if(state.tab === "fav"){
     left = "收藏 <b>" + favCount() + "</b> 篇";
   }else if(state.items.length){
-    left = "命中 <b>" + state.hits + "</b> 篇 · 抓取 <b>" + fetched + "</b> 篇" +
+    const absOnly = visibleItems().filter(it => it.hitByAbs).length;
+    left = "命中 <b>" + state.hits + "</b> 篇" + (absOnly ? "（仅摘要 " + absOnly + "）" : "") +
+      " · 抓取 <b>" + fetched + "</b> 篇" +
       (stale ? " · 建议刷新" : "");
   }else if(prefs.last){
     left = "上次抓取 <b>" + prefs.last.fetched + "</b> 篇 · 建议刷新";
@@ -859,7 +909,8 @@ function saveCache(){
   if(!state.items.length) return;
   const items = state.items.slice(0, 300).map(it => ({
     key: it.key, doi: it.doi || "", oaId: it.oaId || "", src: it.src || "",
-    title: it.title || "", authors: it.authors || "", journal: it.journal || "", date: it.date || ""
+    title: it.title || "", authors: it.authors || "", journal: it.journal || "", date: it.date || "",
+    chips: it.chips || [], hb: it.hitByAbs ? 1 : 0, na: it.abstract === "" ? 1 : 0
   }));
   const payload = {
     ts: Date.now(), tab: state.tab,
@@ -880,7 +931,11 @@ function restoreCache(){
   let c = null;
   try{ c = JSON.parse(localStorage.getItem(K.cache) || "null"); }catch(e){}
   if(!c || !Array.isArray(c.items) || !c.items.length) return;
-  state.items = c.items;
+  state.items = c.items.map(it=>{
+    if(it.hb != null) it.hitByAbs = !!it.hb;
+    if(it.na) it.abstract = "";
+    return it;
+  });
   state.crLoaded = c.crLoaded || 0;
   state.crTotal = c.crTotal || c.items.length;
   state.arxivCount = c.arxiv || 0;
@@ -952,6 +1007,12 @@ async function runFetch(){
 
   state.items = sortByDate(dedupe(state.items));
 
+  /* 摘要补齐：这一步决定了「命中」是不是只看标题 */
+  if(state.items.length){
+    setStatus("正在核对摘要（决定命中判定）…");
+    state.absCount = await enrichAbstracts(issns);
+  }
+
   /* 旧版收藏只存了 DOI/key，这次抓到同一条就补全快照 */
   let upgraded = 0;
   state.items.forEach(it=>{
@@ -976,6 +1037,7 @@ async function runFetch(){
   const parts = [];
   parts.push("Crossref " + Math.min(state.crLoaded, state.crTotal) + "/" + state.crTotal + " 条");
   if(useArxiv) parts.push("arXiv " + state.arxivCount + " 条");
+  if(state.absCount) parts.push("摘要 " + state.absCount + " 条");
   setStatus(errors.length
     ? errors.map(e => '<span class="err">⚠ ' + escapeHtml(e) + "</span>").join("<br>")
     : parts.join(" · "));
@@ -993,6 +1055,7 @@ async function loadMore(){
     state.items = sortByDate(dedupe(state.items.concat(r.items)));
     state.crLoaded += r.items.length;
     state.crTotal = r.total || state.crTotal;
+    state.absCount = await enrichAbstracts(issns);
     renderList();
     saveCache();
   }catch(e){
@@ -1027,13 +1090,42 @@ $("selNoneBtn").onclick = ()=>{ prefs.sel = []; savePrefs(); renderTop(); };
 $("issnAdd").onclick = addIssn;
 $("issnInput").addEventListener("keydown", e=>{ if(e.key === "Enter") addIssn(); });
 
+/* ISSN 标准化 + 校验位（末位按 mod 11 校验，抄错一位立刻能发现） */
+function normalizeIssn(raw){
+  const s = String(raw || "").replace(/[^0-9Xx]/g, "").toUpperCase();
+  return s.length === 8 ? s.slice(0, 4) + "-" + s.slice(4) : "";
+}
+function issnChecksumOk(issn){
+  const s = String(issn || "").replace(/-/g, "");
+  if(s.length !== 8) return false;
+  let sum = 0;
+  for(let i = 0; i < 7; i++){
+    const d = s.charCodeAt(i) - 48;
+    if(d < 0 || d > 9) return false;
+    sum += d * (8 - i);
+  }
+  const check = s[7] === "X" ? 10 : s.charCodeAt(7) - 48;
+  if(!(check >= 0 && check <= 10)) return false;
+  return (11 - (sum % 11)) % 11 === check;
+}
+
 async function addIssn(){
   const input = $("issnInput");
-  const issn = input.value.trim();
-  if(!issn) return;
+  const issn = normalizeIssn(input.value);
+  if(!input.value.trim()) return;
+  if(!issn){ toast("ISSN 是 8 位数字，例如 2470-0045"); return; }
+  if(!issnChecksumOk(issn)){ toast("「" + issn + "」校验位不对，多半是抄错了一位"); return; }
+
   const btn = $("issnAdd");
   btn.disabled = true; btn.textContent = "查询中…";
   try{
+    if(issn === "2331-8422"){
+      if(prefs.sel.indexOf("arxiv") < 0) prefs.sel.push("arxiv");
+      toast("arXiv 已经在列表里了");
+      input.value = "";
+      savePrefs(); renderTop();
+      return;
+    }
     const d = await jsonFetch("https://api.crossref.org/journals/" + encodeURIComponent(issn), "Crossref 期刊查询", 2);
     const name = tidy(d && d.message && d.message.title) || issn;
     const nos = (d && d.message && d.message.ISSN) || [issn];
@@ -1051,7 +1143,7 @@ async function addIssn(){
     input.value = "";
     savePrefs(); renderTop();
   }catch(e){
-    toast("未找到该 ISSN");
+    toast("Crossref 里没有 " + issn + " 这本刊，确认一下刊号");
   }finally{
     btn.disabled = false; btn.textContent = "加刊";
   }
@@ -1111,10 +1203,13 @@ $("list").addEventListener("click", async e=>{
       btn.textContent = "载入中…";
       btn.disabled = true;
       const abs = await loadAbstract(item);
-      body.textContent = abs || "该条目未提供摘要（出版商未公开）。";
+      body.textContent = abs || "该刊没有公开摘要（出版商未存入 Crossref / OpenAlex），可以直接点「原文 ↗」查看。";
       btn.disabled = false;
-      card.querySelector(".kwchips").innerHTML = chipsFor(item)
-        .map(c => '<span class="kwchip">' + escapeHtml(c) + "</span>").join("");
+      const ch = chipsFor(item);
+      item.hitByAbs = ch.length > 0 && termsInTitle(item).length === 0;
+      card.querySelector(".kwchips").innerHTML = ch
+        .map(c => '<span class="kwchip">' + escapeHtml(c) + "</span>").join("") +
+        (item.hitByAbs ? '<span class="kwchip abs">摘要命中</span>' : "");
       if(fav[favKey(item)] && item.abstract !== undefined){
         fav[favKey(item)].abstract = item.abstract;
         savePrefs();
