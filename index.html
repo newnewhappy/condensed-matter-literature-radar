@@ -140,7 +140,54 @@ body[data-theme="night"] .minitoggle.on{background:#342b17;border-color:#6d5b2d;
 .delrow b{color:var(--ink-2);font-weight:600}
 .delrow[hidden]{display:none}
 .list{margin-top:12px}
-.card{background:var(--card);border:1px solid var(--card-line);border-radius:16px;padding:16px;margin-bottom:14px;box-shadow:0 1px 2px rgba(60,50,20,.03)}
+.card{position:relative;background:var(--card);border:1px solid var(--card-line);border-radius:16px;padding:16px;margin-bottom:14px;box-shadow:0 1px 2px rgba(60,50,20,.03)}
+/* 多选：勾选圈只在多选模式下出现 */
+.pick{display:none;position:absolute;left:12px;top:14px;width:24px;height:24px;border-radius:50%;
+  border:1.5px solid var(--line);background:var(--card);color:transparent;font-size:13px;line-height:22px;
+  text-align:center;font-weight:700;cursor:pointer;z-index:2}
+#list.selecting .pick{display:block}
+#list.selecting .card{padding-left:48px}
+#list.selecting .card-head{padding-right:0}
+.card.picked{border-color:var(--navy);box-shadow:0 0 0 2px rgba(35,47,86,.14), 0 8px 22px rgba(35,47,86,.10)}
+.card.picked .pick{background:var(--navy);border-color:var(--navy);color:#fff}
+.card.picked .pick::before{content:"✓"}
+.selbar{position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom,0px));z-index:45;
+  display:flex;flex-direction:column;gap:8px;background:var(--card);border:1px solid var(--card-line);
+  border-radius:16px;padding:10px 12px;box-shadow:0 12px 34px rgba(35,47,86,.18)}
+.selbar[hidden]{display:none}
+.selbar .head{display:flex;align-items:center;gap:8px}
+.selbar .acts{display:flex;gap:8px}
+.selbar .cnt{font-size:13.5px;color:var(--ink-2);font-weight:600;flex:1 1 auto}
+.selbar .acts button{flex:1 1 0}
+.selbar .x{min-width:40px;padding:10px 0;font-size:18px;line-height:1}
+body.has-selbar main{padding-bottom:132px}
+.selbar button{border:1px solid var(--card-line);background:var(--soft);color:var(--ink-2);border-radius:10px;
+  padding:10px 12px;font-size:13px;font-family:inherit;min-height:40px;cursor:pointer}
+.selbar button.primary{background:var(--navy);border-color:var(--navy);color:#fff;font-weight:600}
+.selbar button:disabled{opacity:.55}
+body[data-theme="night"] .selbar{background:#1b2029;border-color:#2c3341;box-shadow:0 12px 34px rgba(0,0,0,.5)}
+body[data-theme="night"] .selbar button{background:#232937;border-color:#333c4d;color:#d6dbe8}
+body[data-theme="night"] .selbar button.primary{background:#cfd8ee;border-color:#cfd8ee;color:#101420}
+body[data-theme="night"] .card.picked{border-color:#8fa0d8;box-shadow:0 0 0 2px rgba(143,160,216,.22)}
+body[data-theme="night"] .card.picked .pick{background:#8fa0d8;border-color:#8fa0d8;color:#101420}
+body[data-theme="night"] .pick{background:#1f2430;border-color:#39424f}
+/* 多选时每张卡的操作行先收起来，界面清爽、也放得下勾选圈 */
+#list.selecting .actions{display:none}
+/* 复制失败时的兜底面板：把文本摊开，长按手动复制 */
+.sheet{position:fixed;inset:0;z-index:60;background:rgba(20,24,36,.42);display:flex;align-items:flex-end}
+.sheet[hidden]{display:none}
+.sheet-card{width:100%;background:var(--card);border-radius:18px 18px 0 0;padding:14px 14px calc(16px + env(safe-area-inset-bottom,0px));
+  box-shadow:0 -8px 30px rgba(20,24,36,.25)}
+.sheet-head{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted);margin-bottom:10px}
+.sheet-head span{flex:1}
+.sheet-head button{border:0;background:none;color:var(--muted);font-size:22px;line-height:1;padding:4px 8px;cursor:pointer;min-height:40px}
+.sheet textarea{width:100%;box-sizing:border-box;height:34vh;min-height:150px;border:1px solid var(--line);border-radius:12px;
+  padding:12px;font-family:inherit;font-size:13px;line-height:1.6;color:var(--ink);background:var(--soft);resize:none}
+.sheet .wide{margin-top:10px;width:100%;border:1px solid var(--navy);background:var(--navy);color:#fff;border-radius:10px;
+  padding:12px;font-size:14px;font-family:inherit;min-height:44px;cursor:pointer}
+body[data-theme="night"] .sheet-card{background:#1b2029}
+body[data-theme="night"] .sheet textarea{background:#232937;border-color:#333c4d;color:#e6eaf3}
+body[data-theme="night"] .sheet .wide{background:#cfd8ee;border-color:#cfd8ee;color:#101420}
 .card.starred{border-color:#e6d3a3;background:var(--fav-bg);box-shadow:0 1px 3px rgba(160,130,60,.09)}
 .card-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .badge{background:var(--navy-2);color:#fff;border-radius:7px;padding:5px 9px;font-size:12.5px;font-weight:600;letter-spacing:.01em;line-height:1.15}
@@ -314,6 +361,7 @@ body[data-theme="night"] .qmeta b{color:#cfd8ee}
     <button class="minitoggle" id="sortBtn" type="button" title="切换排序方式">排序 · 日期</button>
     <button class="minitoggle" id="exportBtn" type="button" title="把当前列表导出为 BibTeX（复制到剪贴板）">导出 BibTeX</button>
     <button class="minitoggle" id="readListBtn" type="button" title="把读过的条目复制成清单">已读清单</button>
+    <button class="minitoggle" id="selectBtn" type="button" title="勾选多条一起转发">多选转发</button>
   </div>
 
   <div class="delrow" id="delRow" hidden>
@@ -336,7 +384,31 @@ body[data-theme="night"] .qmeta b{color:#cfd8ee}
   </footer>
 </main>
 
+<div class="selbar" id="selBar" hidden>
+  <div class="head">
+    <span class="cnt" id="selCount">已选 0 篇</span>
+    <button id="selAll" type="button">全选本页</button>
+    <button id="selNone" type="button">清空</button>
+    <button id="selExit" type="button" class="x" aria-label="退出多选">×</button>
+  </div>
+  <div class="acts">
+    <button id="selCopy" type="button" class="primary">复制清单</button>
+    <button id="selShare" type="button">分享到…</button>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
+
+<div class="sheet" id="copySheet" hidden>
+  <div class="sheet-card">
+    <div class="sheet-head">
+      <span>长按下面的文字，手动全选复制</span>
+      <button id="sheetClose" type="button" aria-label="关闭">×</button>
+    </div>
+    <textarea id="sheetText" readonly></textarea>
+    <button id="sheetSelect" type="button" class="primary wide">全选文字</button>
+  </div>
+</div>
 
 <script>
 "use strict";
@@ -625,7 +697,8 @@ function setTags(it, tags){
 
 const state = {
   items:[], crTotal:0, crLoaded:0, arxivCount:0, fetching:false, hits:0, tab:"all",
-  q:"", unread:false, newOnly:false, tag:"", source:""
+  q:"", unread:false, newOnly:false, tag:"", source:"",
+  select:false, sel:new Set()
 };
 
 function favKey(it){ return it.doi || it.key; }
@@ -1151,6 +1224,7 @@ function cardHtml(item){
       "</div>"
     : "";
   return '<article class="card' + (starred ? " starred" : "") + (wasRead ? " read" : "") + '" data-key="' + escapeHtml(item.key) + '">' +
+      '<span class="pick" role="checkbox" aria-label="选择这条"></span>' +
       '<div class="card-head">' +
         '<span class="badge">' + escapeHtml(journalShort(item.journal)) + "</span>" +
         '<span class="date">' + escapeHtml(item.date) + "</span>" +
@@ -1272,6 +1346,7 @@ function renderList(){
   renderTabs();
   renderTagBar();
   renderFoot();
+  paintSelection();
   updateQMeta();
 }
 
@@ -1676,6 +1751,130 @@ $("readListBtn").onclick = exportReadList;
 $("unreadOnly").onclick = ()=>{ state.unread = !state.unread; renderList(); };
 $("newOnly").onclick = ()=>{ state.newOnly = !state.newOnly; renderList(); };
 $("markAllBtn").onclick = markAllRead;
+
+/* ============ 多选转发 ============ */
+function enterSelect(on){
+  state.select = !!on;
+  if(!state.select) state.sel.clear();
+  $("selectBtn").classList.toggle("on", state.select);
+  $("selectBtn").textContent = state.select ? "退出多选" : "多选转发";
+  renderList();
+}
+function togglePick(key){
+  if(state.sel.has(key)) state.sel.delete(key); else state.sel.add(key);
+  const card = document.querySelector('#list .card[data-key="' + CSS.escape(key) + '"]');
+  if(card) card.classList.toggle("picked", state.sel.has(key));
+  updateSelBar();
+}
+function paintSelection(){
+  $("list").classList.toggle("selecting", !!state.select);
+  if(!state.select){ updateSelBar(); return; }
+  [...$("list").querySelectorAll(".card")].forEach(c => {
+    c.classList.toggle("picked", state.sel.has(c.dataset.key));
+  });
+  updateSelBar();
+}
+function updateSelBar(){
+  const bar = $("selBar");
+  bar.hidden = !state.select;
+  document.body.classList.toggle("has-selbar", !!state.select);
+  if(!state.select) return;
+  $("selCount").textContent = "已选 " + state.sel.size + " 篇";
+  $("selCopy").disabled = !state.sel.size;
+  $("selShare").disabled = !state.sel.size;
+  $("selAll").textContent = "全选本页（" + (state.view ? state.view.length : 0) + "）";
+}
+function selectedItems(){
+  const set = state.sel;
+  return state.items.filter(it => set.has(favKey(it)));
+}
+function shareTextFor(items){
+  const head = "凝聚态文献雷达 · " + items.length + " 篇（近 " + prefs.days + " 天 · " + prefs.kws.join(" / ") + "）";
+  const body = items.map((it, i) => {
+    const lines = [(i + 1) + ". 【" + journalShort(it.journal) + "】" + (it.title || "").trim() + "（" + it.date + "）"];
+    if(it.authors) lines.push("   " + it.authors);
+    if(it.doi) lines.push("   https://doi.org/" + it.doi);
+    return lines.join("\n");
+  }).join("\n\n");
+  return head + "\n\n" + body;
+}
+async function copySelected(){
+  const items = selectedItems();
+  if(!items.length) return toast("先勾选几篇");
+  const text = shareTextFor(items);
+  const ok = await copyLong(text);
+  if(ok) toast("已复制 " + items.length + " 篇清单，粘到微信即可");
+  else showCopySheet(text);
+}
+async function shareSelected(){
+  const items = selectedItems();
+  if(!items.length) return toast("先勾选几篇");
+  const text = shareTextFor(items);
+  if(navigator.share){
+    try{
+      await navigator.share({ title: "文献雷达 · " + items.length + " 篇", text });
+      return;
+    }catch(e){
+      if(e && e.name === "AbortError") return;
+    }
+  }
+  const ok = await copyLong(text);
+  if(ok) toast("这个浏览器不能直接分享，已复制清单");
+  else showCopySheet(text);
+}
+function showCopySheet(text){
+  const sheet = $("copySheet"), area = $("sheetText");
+  area.value = text;
+  sheet.hidden = false;
+  setTimeout(()=>{ area.focus(); area.setSelectionRange(0, text.length); area.scrollTop = 0; }, 60);
+  toast("复制被浏览器拦下了，长按文字手动复制");
+}
+$("sheetClose").onclick = ()=>{ $("copySheet").hidden = true; };
+$("sheetSelect").onclick = ()=>{
+  const area = $("sheetText");
+  area.focus(); area.setSelectionRange(0, area.value.length);
+};
+$("copySheet").addEventListener("click", e => { if(e.target === $("copySheet")) $("copySheet").hidden = true; });
+$("selectBtn").onclick = ()=> enterSelect(!state.select);
+$("selExit").onclick = ()=> enterSelect(false);
+$("selNone").onclick = ()=>{ state.sel.clear(); renderList(); };
+$("selAll").onclick = ()=>{ (state.view || []).forEach(it => state.sel.add(favKey(it))); renderList(); };
+$("selCopy").onclick = copySelected;
+$("selShare").onclick = shareSelected;
+
+/* 多选模式下点卡片本体就勾选；长按 0.55 秒直接进入多选并选中这条 */
+let pressTimer = null, pressStart = null;
+$("list").addEventListener("click", e => {
+  if(!state.select) return;
+  const card = e.target.closest(".card");
+  if(!card) return;
+  if(e.target.closest(".pick")){ e.preventDefault(); togglePick(card.dataset.key); return; }
+  if(e.target.closest(".actions, .abs-toggle, .abs-body, .tagrow, .tagadd, a")) return;
+  togglePick(card.dataset.key);
+});
+$("list").addEventListener("pointerdown", e => {
+  const card = e.target.closest(".card");
+  if(!card || state.select) return;
+  pressStart = { x: e.clientX, y: e.clientY, key: card.dataset.key };
+  clearTimeout(pressTimer);
+  pressTimer = setTimeout(()=>{
+    if(!pressStart) return;
+    enterSelect(true);
+    togglePick(pressStart.key);
+    pressStart = null;
+  }, 550);
+});
+["pointerup", "pointercancel", "pointermove"].forEach(t =>
+  $("list").addEventListener(t, e => {
+    if(!pressStart) return;
+    if(t === "pointermove" && Math.hypot(e.clientX - pressStart.x, e.clientY - pressStart.y) < 10) return;
+    clearTimeout(pressTimer);
+    pressStart = null;
+  }, { passive: true })
+);
+document.addEventListener("keydown", e => {
+  if(e.key === "Escape" && state.select && document.activeElement !== $("q")) enterSelect(false);
+});
 
 /* 搜索：只在这批结果里过滤，不发请求 */
 let qTimer = null;
