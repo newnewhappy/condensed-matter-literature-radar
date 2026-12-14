@@ -1,5 +1,5 @@
-﻿const CACHE_NAME = "litRadar-v6";
-const assets = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
+const CACHE_NAME = "litRadar-v7";
+const assets = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png", "./icon-180.png"];
 
 self.addEventListener("install", event=>{
   self.skipWaiting();
