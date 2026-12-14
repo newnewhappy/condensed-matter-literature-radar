@@ -241,7 +241,7 @@ mark{background:var(--mark);color:inherit;padding:0 1px;border-radius:3px}
 "use strict";
 
 /* ============ 常量 ============ */
-const K = { prefs:"litRadar2.prefs", fav:"litRadarFav", del:"litRadarDel" };
+const K = { prefs:"litRadar2.prefs", fav:"litRadarFav", del:"litRadarDel", cache:"litRadarCache", scroll:"litRadarScroll" };
 
 /* 背景配色：卡片永远纯白，这里只换页面底色 */
 const THEMES = [
@@ -853,6 +853,66 @@ function setStatus(html){
   $("status").innerHTML = html || "";
 }
 
+/* ============ 本地缓存 ============ */
+/* 抓到的列表存一份到本地：关掉应用再打开，直接回到上次的页面和位置 */
+function saveCache(){
+  if(!state.items.length) return;
+  const items = state.items.slice(0, 300).map(it => ({
+    key: it.key, doi: it.doi || "", oaId: it.oaId || "", src: it.src || "",
+    title: it.title || "", authors: it.authors || "", journal: it.journal || "", date: it.date || ""
+  }));
+  const payload = {
+    ts: Date.now(), tab: state.tab,
+    crLoaded: state.crLoaded, crTotal: state.crTotal, arxiv: state.arxivCount, items
+  };
+  try{
+    localStorage.setItem(K.cache, JSON.stringify(payload));
+  }catch(e){
+    try{
+      payload.items = payload.items.slice(0, 80);
+      localStorage.setItem(K.cache, JSON.stringify(payload));
+    }catch(e2){ /* 空间实在不够就算了，不影响主流程 */ }
+  }
+}
+
+let cacheRestored = false;
+function restoreCache(){
+  let c = null;
+  try{ c = JSON.parse(localStorage.getItem(K.cache) || "null"); }catch(e){}
+  if(!c || !Array.isArray(c.items) || !c.items.length) return;
+  state.items = c.items;
+  state.crLoaded = c.crLoaded || 0;
+  state.crTotal = c.crTotal || c.items.length;
+  state.arxivCount = c.arxiv || 0;
+  if(c.tab === "fav") state.tab = "fav";
+  if(!prefs.last){
+    prefs.last = { ts: c.ts || Date.now(), fetched: c.items.length, total: c.crTotal || 0, arxiv: c.arxiv || 0 };
+  }
+  cacheRestored = true;
+  setTimeout(()=>{
+    if(cacheRestored) setStatus("已恢复上次结果 · 更新 " + fmtWhen(prefs.last.ts) + " · 点右上角 ⟳ 抓取最新");
+  }, 0);
+}
+
+let scrollTimer = null;
+window.addEventListener("scroll", ()=>{
+  if(state.fetching || !state.items.length) return;
+  clearTimeout(scrollTimer);
+  scrollTimer = setTimeout(()=>{
+    try{ localStorage.setItem(K.scroll, JSON.stringify({ y: Math.round(window.scrollY), ts: Date.now() })); }catch(e){}
+  }, 300);
+}, { passive:true });
+
+function restoreScroll(){
+  let s = null;
+  try{ s = JSON.parse(localStorage.getItem(K.scroll) || "null"); }catch(e){}
+  if(!s || !s.y || Date.now() - s.ts > 7 * 864e5) return;
+  requestAnimationFrame(()=>{
+    window.scrollTo(0, s.y);
+    if(state.items.length) { /* 让「加载更多」按钮状态与位置一致 */ }
+  });
+}
+
 /* ============ 抓取 ============ */
 async function runFetch(){
   if(state.fetching) return;
@@ -912,6 +972,7 @@ async function runFetch(){
   $("refreshIcon").classList.remove("spin");
 
   renderList();
+  saveCache();
   const parts = [];
   parts.push("Crossref " + Math.min(state.crLoaded, state.crTotal) + "/" + state.crTotal + " 条");
   if(useArxiv) parts.push("arXiv " + state.arxivCount + " 条");
@@ -933,6 +994,7 @@ async function loadMore(){
     state.crLoaded += r.items.length;
     state.crTotal = r.total || state.crTotal;
     renderList();
+    saveCache();
   }catch(e){
     setStatus('<span class="err">⚠ 加载更多失败：' + escapeHtml(e.message) + "</span>");
   }finally{
@@ -1008,6 +1070,7 @@ $("tabs").addEventListener("click", e=>{
   if(!b) return;
   state.tab = b.dataset.tab || "all";
   renderList();
+  saveCache();
 });
 
 $("restoreBtn").onclick = ()=>{
@@ -1154,9 +1217,11 @@ async function backfillLegacyFavs(){
 /* ============ 启动 ============ */
 applyTheme();
 renderTop();
+restoreCache();
 renderList();
 renderThemes();
 setupInstallHint();
+if(cacheRestored) restoreScroll();
 backfillLegacyFavs();
 if("serviceWorker" in navigator){
   navigator.serviceWorker.register("sw.js").catch(()=>{});
