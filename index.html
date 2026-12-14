@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>凝聚态文献雷达</title>
+<link rel="manifest" href="manifest.json">
+<style>
+*{box-sizing:border-box;font-family:system-ui,sans-serif;margin:0;padding:0}
+body{background:#f4f6f8;color:#222;padding:16px;max-width:900px;margin:0 auto}
+h1{font-size:22px;margin-bottom:12px}
+.panel{background:#fff;padding:14px;border-radius:10px;margin-bottom:12px;box-shadow:0 1px 4px #0002}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+input,button{padding:8px 10px;border:1px solid #ccc;border-radius:6px;font-size:14px}
+button{cursor:pointer;background:#2563eb;color:#fff;border:none}
+button.secondary{background:#eee;color:#222}
+button.danger{background:#dc2626}
+button.share{background:#12b7f5}
+.tag{display:inline-block;padding:4px 8px;border:1px solid #cbd5e1;border-radius:99px;margin:4px;font-size:13px;cursor:pointer}
+.tag.active{background:#2563eb;color:#fff;border-color:#2563eb}
+.tag.custom{border-style:dashed}
+.item{border-bottom:1px solid #e5e7eb;padding:14px 0}
+.title{font-weight:bold;font-size:16px;cursor:pointer;color:#111}
+.meta{font-size:13px;color:#666;margin:6px 0}
+.action-bar{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.summary{margin-top:8px;padding:10px;background:#f8fafc;border-radius:8px;line-height:1.6}
+.hit{background:#fef08a}
+#status{margin:8px 0;color:#444;font-size:14px}
+</style>
+</head>
+<body>
+<h1>凝聚态文献雷达</h1>
+<div class="panel">
+  <div class="row">
+    <input id="kw" placeholder="关键词，逗号分隔 magnetism,spintronics" value="magnetism,spintronics">
+    <select id="days">
+      <option value="7">7天</option>
+      <option value="14">14天</option>
+      <option value="30" selected>30天</option>
+      <option value="90">90天</option>
+    </select>
+    <button id="fetchBtn">抓取</button>
+    <button class="secondary" id="resetDel">恢复删除</button>
+  </div>
+  <div class="row">
+    <input id="issnInput" placeholder="输入ISSN添加期刊">
+    <button class="secondary" id="addIssn">加刊</button>
+  </div>
+  <div id="journalTags"></div>
+  <div id="status"></div>
+</div>
+<div id="list"></div>
+
+<script>
+const STORAGE_KEYS = {
+  fav: "litRadarFav",
+  del: "litRadarDel",
+  journals: "litRadarJournals"
+};
+const defaultJournals = [
+  {name:"arXiv cond-mat",issn:"arxiv",active:true},
+  {name:"PRL",issn:"0031-9007",active:true},
+  {name:"PRB",issn:"2469-9950",active:true},
+  {name:"PRX",issn:"2160-3308",active:true},
+  {name:"APL",issn:"0003-6951",active:true},
+  {name:"JAP",issn:"0021-8979",active:true},
+  {name:"Nat Phys",issn:"1745-2473",active:true},
+  {name:"Nat Mater",issn:"1476-1122",active:true},
+  {name:"Nano Lett",issn:"1530-6984",active:true},
+  {name:"npj Spintronics",issn:"2055-4742",active:true}
+];
+
+let journals = JSON.parse(localStorage.getItem(STORAGE_KEYS.journals)) || defaultJournals;
+let fav = new Set(JSON.parse(localStorage.getItem(STORAGE_KEYS.fav) || "[]"));
+let del = new Set(JSON.parse(localStorage.getItem(STORAGE_KEYS.del) || "[]"));
+let summaryCache = {};
+
+function save(){
+  localStorage.setItem(STORAGE_KEYS.journals,JSON.stringify(journals));
+  localStorage.setItem(STORAGE_KEYS.fav,JSON.stringify([...fav]));
+  localStorage.setItem(STORAGE_KEYS.del,JSON.stringify([...del]));
+}
+
+function renderJournals(){
+  const wrap = document.getElementById("journalTags");
+  wrap.innerHTML = "";
+  journals.forEach((j,idx)=>{
+    const el = document.createElement("span");
+    el.className = "tag " + (j.active ? "active" : "") + (j.custom ? " custom" : "");
+    el.textContent = j.name;
+    el.onclick = ()=>{
+      j.active = !j.active;
+      save(); renderJournals();
+    }
+    if(j.custom){
+      const close = document.createElement("span");
+      close.textContent = " ×";
+      close.onclick = e=>{
+        e.stopPropagation();
+        journals.splice(idx,1); save(); renderJournals();
+      }
+      el.appendChild(close);
+    }
+    wrap.appendChild(el);
+  })
+}
+
+function setStatus(text){
+  document.getElementById("status").innerText = text;
+}
+
+function matchKeyword(title,abstract,kwList){
+  const all = (title + " " + (abstract||"")).toLowerCase();
+  return kwList.some(k=>all.includes(k.toLowerCase()));
+}
+
+async function fetchCrossref(issn,days){
+  const now = new Date();
+  const start = new Date(now - days*24*3600*1000).toISOString().split("T")[0];
+  const url = `https://api.crossref.org/works?filter=from-pub-date:${start},issn:${issn}&rows=100`;
+  const res = await fetch(url);
+  if(!res.ok) throw new Error("crossref fail");
+  const d = await res.json();
+  return d.message.items || [];
+}
+
+async function fetchArxivCondMat(days){
+  const now = new Date();
+  const start = new Date(now - days*24*3600*1000).toISOString().split("T")[0];
+  const url = `https://api.openalex.org/works?filter=primary_topic.field.id:fields-of-study:physics,publication_date:${start}-*`;
+  const res = await fetch(url);
+  if(!res.ok) throw new Error("openalex fail");
+  const d = await res.json();
+  return d.results || [];
+}
+
+async function getSummary(item){
+  if(summaryCache[item.DOI]) return summaryCache[item.DOI];
+  let abs = "";
+  if(item.abstract) abs = item.abstract;
+  summaryCache[item.DOI] = abs;
+  return abs;
+}
+
+function renderItem(item,kwList){
+  const doi = item.DOI || item.id;
+  if(del.has(doi)) return "";
+  const title = item.title?.[0] || "No title";
+  const author = item.author?.map(a=>a.family).join(", ") || "";
+  const journal = item["container-title"]?.[0] || "";
+  const date = item["published"]?.["date-parts"]?.[0]?.join("-") || "";
+  const link = `https://doi.org/${doi}`;
+  const hit = matchKeyword(title,item.abstract,kwList);
+  const favFlag = fav.has(doi);
+  return `
+  <div class="item ${hit?"hit":""}" data-doi="${doi}">
+    <div class="title">${title}</div>
+    <div class="meta">${author} | ${journal} | ${date}</div>
+    <div class="action-bar">
+      <button class="secondary summaryBtn">展开摘要</button>
+      <button class="secondary favBtn">${favFlag?"★收藏":"☆收藏"}</button>
+      <button class="danger delBtn">删除</button>
+      <button class="share shareBtn">分享</button>
+      <a href="${link}" target="_blank"><button class="secondary">原文</button></a>
+    </div>
+    <div class="summary" style="display:none"></div>
+  </div>
+  `
+}
+
+async function runFetch(){
+  const kwText = document.getElementById("kw").value.trim();
+  const kwList = kwText.split(",").map(x=>x.trim()).filter(x=>x);
+  const days = Number(document.getElementById("days").value);
+  const listWrap = document.getElementById("list");
+  listWrap.innerHTML = "";
+  setStatus("正在抓取...");
+  const activeJournals = journals.filter(j=>j.active);
+  let allItems = [];
+  for(const j of activeJournals){
+    try{
+      if(j.issn === "arxiv"){
+        const arr = await fetchArxivCondMat(days);
+        allItems = allItems.concat(arr);
+      }else{
+        const arr = await fetchCrossref(j.issn,days);
+        allItems = allItems.concat(arr);
+      }
+    }catch(e){
+      setStatus(`${j.name} 抓取失败：${e.message}`);
+    }
+  }
+  allItems = allItems.filter((v,i,a)=>a.findIndex(x=>x.DOI === v.DOI) === i);
+  allItems.sort((a,b)=>new Date(b.published?.["date-parts"]?.[0]?.join("-")) - new Date(a.published?.["date-parts"]?.[0]?.join("-")));
+  listWrap.innerHTML = allItems.map(x=>renderItem(x,kwList)).join("");
+  setStatus(`完成，共 ${allItems.length} 条`);
+
+  document.querySelectorAll(".summaryBtn").forEach(btn=>{
+    btn.onclick = async function(){
+      const wrap = this.closest(".item");
+      const sumDom = wrap.querySelector(".summary");
+      const doi = wrap.dataset.doi;
+      const item = allItems.find(x=>(x.DOI||x.id) === doi);
+      if(sumDom.style.display === "none"){
+        const abs = await getSummary(item);
+        sumDom.innerText = abs || "出版商未开放摘要";
+        sumDom.style.display = "block";
+        this.innerText = "收起摘要";
+      }else{
+        sumDom.style.display = "none";
+        this.innerText = "展开摘要";
+      }
+    }
+  })
+  document.querySelectorAll(".favBtn").forEach(btn=>{
+    btn.onclick = function(){
+      const doi = this.closest(".item").dataset.doi;
+      if(fav.has(doi)){ fav.delete(doi); this.innerText="☆收藏"; }
+      else { fav.add(doi); this.innerText="★收藏"; }
+      save();
+    }
+  })
+  document.querySelectorAll(".delBtn").forEach(btn=>{
+    btn.onclick = function(){
+      const doi = this.closest(".item").dataset.doi;
+      del.add(doi); save(); this.closest(".item").remove();
+    }
+  })
+  document.querySelectorAll(".shareBtn").forEach(btn=>{
+    btn.onclick = function(){
+      const wrap = this.closest(".item");
+      const title = wrap.querySelector(".title").innerText;
+      const link = wrap.querySelector("a").href;
+      const text = `${title}\n${link}`;
+      if(navigator.share) navigator.share({title,text,url:link});
+      else navigator.clipboard.writeText(text);
+      alert("已复制分享内容");
+    }
+  })
+}
+
+document.getElementById("fetchBtn").onclick = runFetch;
+document.getElementById("resetDel").onclick = ()=>{ del.clear(); save(); runFetch(); }
+document.getElementById("addIssn").onclick = async ()=>{
+  const issn = document.getElementById("issnInput").value.trim();
+  if(!issn) return;
+  try{
+    const res = await fetch(`https://api.crossref.org/journals/${issn}`);
+    const d = await res.json();
+    const name = d.message.title || issn;
+    journals.push({name,issn,active:true,custom:true});
+    save(); renderJournals();
+  }catch{
+    alert("ISSN 未找到");
+  }
+}
+
+renderJournals();
+if("serviceWorker" in navigator){
+  navigator.serviceWorker.register("sw.js").catch(e=>console.log(e));
+}
+</script>
+</body>
+</html>
