@@ -505,9 +505,22 @@ function activeTerms(){
   return out.sort((a, b) => b.length - a.length);
 }
 
+/* 摘要里出现这些词太常见（"magnetic field"、"spin" 之类），单独出现不足以算命中；
+   但如果它就是用户自己填的关键词，那当然算。 */
+const WEAK_IN_ABS = ["spin","spins","magnet","magnets","magnetic","quantum","topolog","topological","topology","exchange","2d"];
+
 function chipsFor(item){
-  const text = (item.title + " " + (item.abstract || "")).toLowerCase();
-  return prefs.kws.filter(kw => termsFor(kw).some(t => text.indexOf(t) >= 0));
+  const title = (item.title || "").toLowerCase();
+  const abs = (item.abstract || "").toLowerCase();
+  return prefs.kws.filter(kw => {
+    const own = kw.toLowerCase().trim();
+    return termsFor(kw).some(t => {
+      if(title.indexOf(t) >= 0) return true;
+      if(!abs) return false;
+      if(t === own) return abs.indexOf(t) >= 0;
+      return WEAK_IN_ABS.indexOf(t) < 0 && t.length >= 6 && abs.indexOf(t) >= 0;
+    });
+  });
 }
 
 function isHit(item){
