@@ -834,15 +834,21 @@ function renderTop(){
   $("allTrack").classList.toggle("on", !!prefs.all);
 }
 
+/* 摘要默认全部收起，展开过的记在这里（只在本次会话有效） */
+const expanded = new Set();
+
 function cardHtml(item){
   const key = favKey(item);
   const chips = item.chips || chipsFor(item);
   const starred = isFav(key);
-  const open = item.abstract !== undefined;
-  const none = open && !item.abstract;
+  const loaded = item.abstract !== undefined;
+  const open = expanded.has(key);
+  const none = loaded && !item.abstract;
   const absText = none
     ? "该刊没有公开摘要（出版商未存入 Crossref / OpenAlex），可以直接点「原文 ↗」查看。"
     : (item.abstract || "");
+  const absLabel = open ? (none ? "无公开摘要 ▴" : "收起摘要 ▴")
+    : (loaded ? "点击展开摘要 ▾" : "点击载入摘要 ▾");
   const absChip = item.hitByAbs ? '<span class="kwchip abs" title="标题里没有这个词，只在摘要中出现">摘要中提及</span>' : "";
   return '<article class="card' + (starred ? " starred" : "") + '" data-key="' + escapeHtml(item.key) + '">' +
       '<div class="card-head">' +
@@ -852,8 +858,8 @@ function cardHtml(item){
       "</div>" +
       '<h2 class="card-title">' + highlightTitle(item.title) + "</h2>" +
       (item.authors ? '<div class="authors">' + escapeHtml(item.authors) + "</div>" : "") +
-      '<button class="abs-toggle" type="button">' + (open ? (none ? "无公开摘要 ▴" : "收起摘要 ▴") : "点击载入摘要 ▾") + "</button>" +
-      '<div class="abs-body"' + (open ? "" : " hidden") + ">" + escapeHtml(absText) + "</div>" +
+      '<button class="abs-toggle" type="button">' + absLabel + "</button>" +
+      '<div class="abs-body"' + (open ? "" : " hidden") + ">" + escapeHtml(open ? absText : "") + "</div>" +
       '<div class="actions">' +
         '<a class="btn" href="' + (item.doi ? "https://doi.org/" + item.doi : "#") + '" target="_blank" rel="noopener">原文 ↗</a>' +
         '<button class="btn act-copy" type="button">复制题录</button>' +
@@ -1006,6 +1012,7 @@ function restoreScroll(){
 async function runFetch(){
   if(state.fetching) return;
   if(!prefs.kws.length) { toast("先加一个关键词"); return; }
+  expanded.clear();
   const issns = selectedIssns();
   const useArxiv = prefs.sel.indexOf("arxiv") >= 0;
   if(!issns.length && !useArxiv){ toast("至少选一个期刊"); return; }
@@ -1231,27 +1238,34 @@ $("list").addEventListener("click", async e=>{
     const btn = card.querySelector(".abs-toggle");
     if(!body.hasAttribute("hidden")){
       body.setAttribute("hidden", "");
-      btn.textContent = "点击载入摘要 ▾";
+      expanded.delete(favKey(item));
+      btn.textContent = item.abstract !== undefined ? "点击展开摘要 ▾" : "点击载入摘要 ▾";
       return;
     }
     if(item.abstract === undefined){
       btn.textContent = "载入中…";
       btn.disabled = true;
       const abs = await loadAbstract(item);
-      body.textContent = abs || "该刊没有公开摘要（出版商未存入 Crossref / OpenAlex），可以直接点「原文 ↗」查看。";
       btn.disabled = false;
       const ch = chipsFor(item);
       item.hitByAbs = ch.length > 0 && termsInTitle(item).length === 0;
       card.querySelector(".kwchips").innerHTML = ch
         .map(c => '<span class="kwchip">' + escapeHtml(c) + "</span>").join("") +
-        (item.hitByAbs ? '<span class="kwchip abs">摘要命中</span>' : "");
+        (item.hitByAbs ? '<span class="kwchip abs" title="标题里没有这个词，只在摘要中出现">摘要中提及</span>' : "");
+      body.textContent = abs || "该刊没有公开摘要（出版商未存入 Crossref / OpenAlex），可以直接点「原文 ↗」查看。";
       if(fav[favKey(item)] && item.abstract !== undefined){
         fav[favKey(item)].abstract = item.abstract;
         savePrefs();
       }
+      expanded.add(favKey(item));
+      body.removeAttribute("hidden");
+      btn.textContent = abs ? "收起摘要 ▴" : "无公开摘要 ▴";
+      return;
     }
+    body.textContent = item.abstract || "该刊没有公开摘要（出版商未存入 Crossref / OpenAlex），可以直接点「原文 ↗」查看。";
+    expanded.add(favKey(item));
     body.removeAttribute("hidden");
-    btn.textContent = "收起摘要 ▴";
+    btn.textContent = item.abstract ? "收起摘要 ▴" : "无公开摘要 ▴";
     return;
   }
 
