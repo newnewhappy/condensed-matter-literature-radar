@@ -104,6 +104,8 @@ input:focus{border-color:#c9c2b0;background:var(--card)}
 .seg button.on{background:var(--navy);color:#fff}
 .toggles{display:flex;gap:22px;flex-wrap:wrap;margin-top:16px}
 .themes{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.syncRow{display:flex;gap:8px;flex-wrap:wrap}
+.syncHint{margin:8px 2px 0;font-size:12px;line-height:1.6;color:var(--muted)}
 .swatch{display:inline-flex;align-items:center;gap:7px;padding:9px 13px 9px 9px;border-radius:999px;border:1px solid var(--card-line);background:var(--soft);font-family:inherit;font-size:13.5px;color:var(--ink-2);min-height:40px;cursor:pointer;line-height:1}
 .swatch i{width:17px;height:17px;border-radius:50%;border:1px solid rgba(0,0,0,.09);position:relative;flex:none}
 .swatch i::after{content:"";position:absolute;inset:34%;background:#fff;border-radius:2px;box-shadow:0 0 0 1px rgba(0,0,0,.06)}
@@ -185,6 +187,10 @@ body[data-theme="night"] .pick{background:#1f2430;border-color:#39424f}
   padding:12px;font-family:inherit;font-size:13px;line-height:1.6;color:var(--ink);background:var(--soft);resize:none}
 .sheet .wide{margin-top:10px;width:100%;border:1px solid var(--navy);background:var(--navy);color:#fff;border-radius:10px;
   padding:12px;font-size:14px;font-family:inherit;min-height:44px;cursor:pointer}
+.sheet .packSum{font-size:13px;line-height:1.85;color:var(--ink-2);margin-bottom:12px}
+.sheet .packSum b{color:var(--navy)}
+.sheet .packBtns{display:flex;flex-direction:column}
+.sheet .ghostish{background:var(--soft);color:var(--ink-2);border:1px solid var(--card-line)}
 body[data-theme="night"] .sheet-card{background:#1b2029}
 body[data-theme="night"] .sheet textarea{background:#232937;border-color:#333c4d;color:#e6eaf3}
 body[data-theme="night"] .sheet .wide{background:#cfd8ee;border-color:#cfd8ee;color:#101420}
@@ -336,6 +342,15 @@ body[data-theme="night"] .qmeta b{color:#cfd8ee}
     <div class="hr"></div>
     <div class="label">背景配色</div>
     <div class="themes" id="themes"></div>
+
+    <div class="hr"></div>
+    <div class="label">跨设备同步</div>
+    <div class="syncRow">
+      <button class="minitoggle" id="exportPack" type="button" title="把收藏、已读、偏好导出成一个文件">导出同步包</button>
+      <button class="minitoggle" id="importPack" type="button" title="把另一台设备导出的同步包合并进来">导入同步包</button>
+      <input id="packFile" type="file" accept=".json,application/json" hidden>
+    </div>
+    <div class="syncHint" id="syncHint">手机和电脑各导一次、互导一次，收藏和已读就对齐了；自动同步要等下一步。</div>
   </section>
 
   <div class="status" id="status"></div>
@@ -407,6 +422,20 @@ body[data-theme="night"] .qmeta b{color:#cfd8ee}
     </div>
     <textarea id="sheetText" readonly></textarea>
     <button id="sheetSelect" type="button" class="primary wide">全选文字</button>
+  </div>
+</div>
+
+<div class="sheet" id="packSheet" hidden>
+  <div class="sheet-card">
+    <div class="sheet-head">
+      <span id="packTitle">导入同步包</span>
+      <button id="packClose" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="packSum" id="packSum"></div>
+    <div class="packBtns">
+      <button id="packMerge" type="button" class="primary wide">只合并收藏 / 已读 / 删除</button>
+      <button id="packAll" type="button" class="wide ghostish">连偏好设置也一起覆盖</button>
+    </div>
   </div>
 </div>
 
@@ -1829,6 +1858,132 @@ function showCopySheet(text){
   setTimeout(()=>{ area.focus(); area.setSelectionRange(0, text.length); area.scrollTop = 0; }, 60);
   toast("复制被浏览器拦下了，长按文字手动复制");
 }
+
+/* ============ 跨设备同步包（P0：手动导出 / 导入，先不做服务器） ============ */
+function deviceId(){
+  let d = "";
+  try{ d = localStorage.getItem("litRadarDevice") || ""; }catch(e){}
+  if(!d){
+    d = Math.random().toString(36).slice(2, 10);
+    try{ localStorage.setItem("litRadarDevice", d); }catch(e){}
+  }
+  return d;
+}
+function buildPack(){
+  return {
+    app: "litRadar", pack: 1, at: Date.now(), device: deviceId(),
+    note: "凝聚态文献雷达同步包：收藏 fav / 删除 del / 已读 read / 已知 seen / 偏好 prefs",
+    prefs: (()=>{ const c = JSON.parse(JSON.stringify(prefs)); c.last = null; return c; })(),
+    fav: JSON.parse(JSON.stringify(fav)),
+    read: JSON.parse(JSON.stringify(read)),
+    seen: JSON.parse(JSON.stringify(seenMap)),
+    del: [...del]
+  };
+}
+function packStamp(ts){
+  const d = new Date(ts || Date.now());
+  const p = n => String(n).padStart(2, "0");
+  return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + "-" + p(d.getHours()) + p(d.getMinutes());
+}
+function exportPack(){
+  const pack = buildPack();
+  const txt = JSON.stringify(pack, null, 1);
+  const name = "文献雷达-同步包-" + packStamp(pack.at) + ".json";
+  try{
+    const blob = new Blob([txt], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(()=>{ URL.revokeObjectURL(url); a.remove(); }, 1500);
+    toast("已导出 " + name + "（收藏 " + favCount() + " 条）");
+  }catch(e){
+    showCopySheet(txt);
+  }
+}
+function diffPack(p){
+  const nFav = Object.keys(p.fav || {}).length;
+  const nDel = (p.del || []).length;
+  const nRead = Object.keys(p.read || {}).filter(k => !read[k]).length;
+  const addedFav = Object.keys(p.fav || {}).filter(k => !fav[k]).length;
+  const addedDel = (p.del || []).filter(k => !del.has(k)).length;
+  return { nFav, nDel, nRead, addedFav, addedDel };
+}
+let pendingPack = null;
+function openPackSheet(p, fileName){
+  pendingPack = p;
+  const d = diffPack(p);
+  const when = p.at ? new Date(p.at).toLocaleString("zh-CN", { hour12: false }) : "未知时间";
+  $("packTitle").textContent = "导入同步包";
+  $("packSum").innerHTML =
+    "文件：<b>" + escapeHtml(fileName || "同步包") + "</b><br>" +
+    "导出时间：" + escapeHtml(when) + "<br>" +
+    "包里：收藏 <b>" + d.nFav + "</b> 条 · 删除 <b>" + d.nDel + "</b> 条 · 已读 <b>" + Object.keys(p.read || {}).length + "</b> 条<br>" +
+    "本机会新增：收藏 <b>" + d.addedFav + "</b> 条 · 删除 <b>" + d.addedDel + "</b> 条 · 已读 <b>" + d.nRead + "</b> 条<br>" +
+    "合并只增不减，不会覆盖你本机已有的收藏。";
+  $("packSheet").hidden = false;
+}
+function applyPack(withPrefs){
+  const p = pendingPack;
+  if(!p) return;
+  let addFav = 0, addDel = 0, addRead = 0;
+  /* 收藏：并集；同一条两边都有时，字段多的/时间新的胜出，标签取并集 */
+  Object.keys(p.fav || {}).forEach(k => {
+    const inc = p.fav[k];
+    if(!inc) return;
+    const cur = fav[k];
+    if(!cur){ fav[k] = inc; addFav++; return; }
+    const merged = Object.assign({}, cur, inc);
+    const tags = [...new Set([...(cur.tags || []), ...(inc.tags || [])])];
+    if(tags.length) merged.tags = tags;
+    if(cur.abstract && !inc.abstract) merged.abstract = cur.abstract;
+    fav[k] = merged;
+  });
+  /* 删除：并集，并且删除优先（被删的从收藏里拿掉） */
+  (p.del || []).forEach(k => {
+    if(!del.has(k)){ del.add(k); addDel++; }
+    if(fav[k]) delete fav[k];
+  });
+  /* 已读：单调并集，时间取较晚的 */
+  Object.keys(p.read || {}).forEach(k => {
+    const t = p.read[k] || Date.now();
+    if(!read[k]){ read[k] = t; addRead++; }
+    else if(t > read[k]) read[k] = t;
+  });
+  /* 已知（用于「本次新增」） */
+  const seen = seenMap;
+  Object.assign(seen, p.seen || {});
+  try{ localStorage.setItem(K.seen, JSON.stringify(seen)); }catch(e){}
+  if(withPrefs && p.prefs){
+    prefs = Object.assign({}, prefs, p.prefs, { last: prefs.last || p.prefs.last || null });
+    try{ localStorage.setItem(K.prefs, JSON.stringify(prefs)); }catch(e){}
+  }
+  savePrefs();
+  /* 立刻落盘，别等 500ms 防抖：用户可能导完就关页面 */
+  try{ localStorage.setItem(K.read, JSON.stringify(read)); }catch(e){}
+  renderTop();
+  renderList();
+  document.body.dataset.theme = prefs.theme || "cream";
+  $("packSheet").hidden = true;
+  pendingPack = null;
+  toast("合并完成：收藏 +" + addFav + " · 删除 +" + addDel + " · 已读 +" + addRead);
+}
+$("exportPack").onclick = exportPack;
+$("importPack").onclick = ()=> $("packFile").click();
+$("packFile").addEventListener("change", async e => {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if(!f) return;
+  let p = null;
+  try{ p = JSON.parse(await f.text()); }catch(err){ toast("这个文件不是有效的同步包"); return; }
+  if(!p || p.app !== "litRadar" || !p.pack){ toast("不是文献雷达的同步包"); return; }
+  openPackSheet(p, f.name);
+});
+$("packClose").onclick = ()=>{ $("packSheet").hidden = true; pendingPack = null; };
+$("packSheet").addEventListener("click", e => { if(e.target === $("packSheet")){ $("packSheet").hidden = true; pendingPack = null; } });
+$("packMerge").onclick = ()=> applyPack(false);
+$("packAll").onclick = ()=> applyPack(true);
 $("sheetClose").onclick = ()=>{ $("copySheet").hidden = true; };
 $("sheetSelect").onclick = ()=>{
   const area = $("sheetText");
