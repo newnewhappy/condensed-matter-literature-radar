@@ -156,6 +156,11 @@ mark{background:var(--mark);color:inherit;padding:0 1px;border-radius:3px}
 .empty{color:var(--muted);font-size:15px;text-align:center;padding:40px 10px;line-height:1.9}
 #moreRow{display:none;margin-top:4px}
 .moreHint{text-align:center;font-size:13px;color:var(--muted);margin:10px 0 0;line-height:1.6}
+.moreNote{text-align:center;font-size:12.5px;color:var(--muted);margin:8px 0 0;line-height:1.6}
+/* 加载更多之后，把新出现的条目闪一下，免得以为没反应 */
+@keyframes cardFlash{0%{box-shadow:0 0 0 0 rgba(214,178,94,.65)}70%{box-shadow:0 0 0 6px rgba(214,178,94,0)}100%{box-shadow:0 0 0 0 rgba(214,178,94,0)}}
+.card.flash{animation:cardFlash 1.8s ease-out 2;border-color:var(--amber-line)}
+.ghost.wide:disabled{opacity:.6}
 #offline{display:none;align-items:center;gap:8px;background:var(--amber-bg);border:1px solid var(--amber-line);color:var(--amber-ink);border-radius:12px;padding:10px 13px;font-size:13.5px;line-height:1.5;margin:0 0 12px}
 #offline.show{display:flex}
 .foot{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:var(--muted);font-size:14px;margin:18px 4px 0;line-height:1.7}
@@ -308,6 +313,7 @@ mark{background:var(--mark);color:inherit;padding:0 1px;border-radius:3px}
   <div class="list" id="list"></div>
   <div id="moreRow">
     <button class="ghost wide" id="moreBtn">加载更多</button>
+    <div class="moreNote" id="moreNote" hidden></div>
   </div>
   <div class="moreHint" id="endNote" hidden></div>
 
@@ -1468,14 +1474,37 @@ async function loadMore(){
   if(!issns.length || state.crLoaded >= state.crTotal) return;
   state.fetching = true;
   const btn = $("moreBtn");
-  btn.disabled = true; btn.textContent = "加载中…";
+  const note = $("moreNote");
+  note.hidden = true;
+  const beforeKeys = new Set(state.items.map(favKey));
+  const beforeHits = state.hits;
+  btn.disabled = true; btn.textContent = "加载中…（下一页 " + PAGE_SIZE + " 条）";
   try{
     const r = await fetchCrossrefPage(issns, prefs.days, state.crLoaded);
     state.items = sortByDate(dedupe(state.items.concat(r.items)));
     state.crLoaded += r.items.length;
     state.crTotal = r.total || state.crTotal;
+    /* 一条都没回来，说明接口已到末尾，别让按钮无限转 */
+    if(!r.items.length) state.crLoaded = state.crTotal;
     state.absCount = await enrichAbstracts(issns);
     renderList();
+
+    /* 这次新出现、并且真的显示出来的条目 */
+    const newCards = state.view.filter(it => !beforeKeys.has(favKey(it)));
+    const newHits = Math.max(0, state.hits - beforeHits);
+    if(newCards.length){
+      const first = document.querySelector('#list .card[data-key="' + CSS.escape(favKey(newCards[0])) + '"]');
+      if(first){
+        first.scrollIntoView({ block: "center", behavior: "smooth" });
+        first.classList.add("flash");
+        setTimeout(()=> first.classList.remove("flash"), 4000);
+      }
+      toast("又加载 " + r.items.length + " 条，新增命中 " + newCards.length + " 篇");
+    }else{
+      note.hidden = false;
+      note.textContent = "这 " + r.items.length + " 条里没有新的命中（已加载 " + state.crLoaded +
+        " / " + state.crTotal + " 条）。继续往下翻，或再点一次「加载更多」。";
+    }
     saveCache();
   }catch(e){
     setError("加载更多失败：" + e.message);
@@ -1489,6 +1518,20 @@ async function loadMore(){
 /* ============ 交互 ============ */
 $("refreshBtn").onclick = runFetch;
 $("moreBtn").onclick = loadMore;
+
+/* 翻到底就自动续、下一页，省得每次都去点按钮；停 600ms 再发，避免手抖连环请求 */
+let autoMoreTimer = null;
+function nearMoreRow(){
+  const row = $("moreRow");
+  if(!row || row.style.display === "none") return false;
+  const rect = row.getBoundingClientRect();
+  return rect.top < window.innerHeight - 60;
+}
+window.addEventListener("scroll", ()=>{
+  if(state.fetching || autoMoreTimer) return;
+  if(state.tab === "fav" || !nearMoreRow()) return;
+  autoMoreTimer = setTimeout(()=>{ autoMoreTimer = null; if(!state.fetching) loadMore(); }, 600);
+}, { passive: true });
 
 $("kwAdd").onclick = addKeyword;
 $("kwInput").addEventListener("keydown", e=>{ if(e.key === "Enter") addKeyword(); });
