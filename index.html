@@ -79,10 +79,12 @@ input:focus{border-color:#c9c2b0;background:var(--card)}
 .seg button{flex:1;border:0;background:transparent;color:#6f7381;border-radius:10px;padding:10px 4px;font-size:15px;cursor:pointer;font-family:inherit}
 .seg button.on{background:var(--navy);color:#fff}
 .toggles{display:flex;gap:22px;flex-wrap:wrap;margin-top:16px}
-.themes{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
-.swatch{width:32px;height:32px;border-radius:50%;border:1px solid rgba(0,0,0,.10);padding:0;cursor:pointer;position:relative;flex:none}
-.swatch::after{content:"";position:absolute;inset:36%;background:#fff;border-radius:3px;box-shadow:0 0 0 1px rgba(0,0,0,.07)}
-.swatch.on{box-shadow:0 0 0 2px #fff,0 0 0 3.5px var(--navy)}
+.themes{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.swatch{display:inline-flex;align-items:center;gap:7px;padding:6px 12px 6px 8px;border-radius:999px;border:1px solid var(--card-line);background:var(--soft);font-family:inherit;font-size:13.5px;color:#5f6472;cursor:pointer;line-height:1}
+.swatch i{width:17px;height:17px;border-radius:50%;border:1px solid rgba(0,0,0,.09);position:relative;flex:none}
+.swatch i::after{content:"";position:absolute;inset:34%;background:#fff;border-radius:2px;box-shadow:0 0 0 1px rgba(0,0,0,.06)}
+.swatch.on{border-color:var(--navy);color:var(--ink);box-shadow:0 0 0 2px rgba(35,47,86,.10)}
+.swatch.on i{box-shadow:0 0 0 2px #fff,0 0 0 3.5px var(--navy)}
 .switch{display:inline-flex;align-items:center;gap:10px;font-size:15px;color:var(--ink-2);cursor:pointer;user-select:none}
 .track{width:46px;height:27px;border-radius:999px;background:var(--track);border:1px solid var(--line);position:relative;transition:background .18s,border-color .18s;flex:none}
 .track .knob{position:absolute;top:3px;left:3px;width:19px;height:19px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.18);transition:left .18s}
@@ -657,7 +659,10 @@ function renderThemes(){
     b.className = "swatch" + (prefs.theme === t.id ? " on" : "");
     b.title = t.name;
     b.setAttribute("aria-label", t.name + "背景");
-    b.style.background = t.bg;
+    const dot = document.createElement("i");
+    dot.style.background = t.bg;
+    b.appendChild(dot);
+    b.appendChild(document.createTextNode(t.name));
     b.onclick = ()=>{ prefs.theme = t.id; savePrefs(); applyTheme(); renderThemes(); };
     box.appendChild(b);
   });
