@@ -2,131 +2,326 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#f6f2ea">
 <title>凝聚态文献雷达</title>
 <link rel="manifest" href="manifest.json">
 <style>
-*{box-sizing:border-box;font-family:system-ui,sans-serif;margin:0;padding:0}
-body{background:#f4f6f8;color:#222;padding:16px;max-width:900px;margin:0 auto}
-h1{font-size:22px;margin-bottom:12px}
-.panel{background:#fff;padding:14px;border-radius:10px;margin-bottom:12px;box-shadow:0 1px 4px #0002}
-.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
-input,button{padding:8px 10px;border:1px solid #ccc;border-radius:6px;font-size:14px}
-button{cursor:pointer;background:#2563eb;color:#fff;border:none}
-button:disabled{opacity:.55;cursor:default}
-button.secondary{background:#eee;color:#222}
-button.danger{background:#dc2626}
-button.share{background:#12b7f5}
-.tag{display:inline-block;padding:4px 8px;border:1px solid #cbd5e1;border-radius:99px;margin:4px;font-size:13px;cursor:pointer;user-select:none}
-.tag.active{background:#2563eb;color:#fff;border-color:#2563eb}
-.tag.custom{border-style:dashed}
-.item{border-bottom:1px solid #e5e7eb;padding:14px 0}
-.title{font-weight:bold;font-size:16px;cursor:pointer;color:#111;line-height:1.45}
-.meta{font-size:13px;color:#666;margin:6px 0}
-.action-bar{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
-.summary{margin-top:8px;padding:10px;background:#f8fafc;border-radius:8px;line-height:1.6;white-space:pre-wrap}
-.hit{background:#fef08a}
-mark{background:#ffe066;color:inherit;padding:0 1px;border-radius:2px}
-#status{margin:8px 0;color:#444;font-size:14px;line-height:1.5}
-#status .err{color:#b91c1c;display:block}
-#moreRow{display:none;margin:16px 0 32px}
-#moreBtn{width:100%}
-#toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#111;color:#fff;padding:10px 16px;border-radius:8px;font-size:14px;opacity:0;transition:opacity .25s;pointer-events:none;z-index:9}
-#toast.show{opacity:.92}
+:root{
+  --bg:#f6f2ea; --card:#fffdf8; --line:#e7e0d2; --line-2:#efe9db;
+  --ink:#1f2536; --ink-2:#3c4152; --muted:#8d8f9c;
+  --navy:#232f56; --navy-2:#2a3358;
+  --amber-bg:#fdf6e2; --amber-line:#e2c98d; --amber-ink:#7c6320;
+  --danger:#a8473c; --danger-line:#ecd3cd;
+  --mark:#fbe98a;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{
+  background:var(--bg); color:var(--ink);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",sans-serif;
+  padding:18px 16px 30px; max-width:760px; margin:0 auto;
+  -webkit-font-smoothing:antialiased; font-size:16px;
+}
+.top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:16px}
+.brand{display:flex;gap:12px;align-items:center;min-width:0}
+.logo{width:34px;height:34px;flex:none;stroke:var(--navy);fill:none;stroke-width:1.5}
+h1{font-size:21px;font-weight:600;letter-spacing:.02em;margin:0 0 3px}
+.tagline{font-size:10.5px;letter-spacing:.15em;color:#a8a8b1;text-transform:uppercase;line-height:1.4}
+.icon-btn{width:42px;height:42px;flex:none;border-radius:50%;border:1px solid var(--line);background:#fffdf8;display:grid;place-items:center;cursor:pointer;color:var(--navy);padding:0}
+.icon-btn:active{transform:scale(.96)}
+.icon-btn svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round}
+.icon-btn[disabled]{opacity:.5;cursor:default}
+.spin{animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px 16px 18px;box-shadow:0 1px 2px rgba(60,50,20,.04)}
+.label{font-size:12.5px;color:var(--muted);letter-spacing:.02em;margin-bottom:10px}
+.label b{color:var(--ink-2);font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.chips:empty{display:none}
+.kw{display:inline-flex;align-items:center;gap:8px;background:var(--navy);color:#fff;border:0;border-radius:999px;padding:9px 13px 9px 15px;font-size:15px;line-height:1;cursor:pointer}
+.kw i{font-style:normal;opacity:.6;font-size:14px;line-height:1}
+.wchip{display:inline-flex;align-items:center;gap:7px;border-radius:999px;border:1px solid var(--line);background:#f8f4ea;color:#8b8e99;padding:8px 14px;font-size:14px;cursor:pointer;line-height:1}
+.wchip.on{background:var(--navy);border-color:var(--navy);color:#fff}
+.wchip.cust{border-style:dashed}
+.wchip i{font-style:normal;opacity:.55;font-size:13px}
+.input-row{display:flex;gap:8px}
+input{flex:1;min-width:0;background:#faf7ef;border:1px solid var(--line);border-radius:11px;padding:11px 13px;font-size:15px;color:var(--ink);outline:none;font-family:inherit}
+input::placeholder{color:#a9a9b2}
+input:focus{border-color:#c9c2b0;background:#fffdf8}
+.ghost{background:#fbf8f1;border:1px solid var(--line);color:var(--ink-2);border-radius:11px;padding:11px 15px;font-size:15px;cursor:pointer;white-space:nowrap;font-family:inherit}
+.ghost.sm{padding:8px 13px;font-size:14px;border-radius:10px}
+.ghost.wide{width:100%;padding:13px;font-size:15px}
+.ghost:active{background:#f3eee2}
+.ghost[disabled]{opacity:.55}
+.hr{height:1px;background:var(--line-2);margin:16px 0 14px;border:0}
+.mini-row{display:flex;gap:8px;flex-wrap:wrap;margin:2px 0 10px}
+.seg{display:flex;gap:4px;background:#f4efe4;border:1px solid var(--line);border-radius:13px;padding:4px}
+.seg button{flex:1;border:0;background:transparent;color:#6f7381;border-radius:10px;padding:10px 4px;font-size:15px;cursor:pointer;font-family:inherit}
+.seg button.on{background:var(--navy);color:#fff}
+.toggles{display:flex;gap:22px;flex-wrap:wrap;margin-top:16px}
+.switch{display:inline-flex;align-items:center;gap:10px;font-size:15px;color:var(--ink-2);cursor:pointer;user-select:none}
+.track{width:46px;height:27px;border-radius:999px;background:#eae4d7;border:1px solid #ddd6c6;position:relative;transition:background .18s,border-color .18s;flex:none}
+.track .knob{position:absolute;top:3px;left:3px;width:19px;height:19px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.18);transition:left .18s}
+.track.on{background:var(--navy);border-color:var(--navy)}
+.track.on .knob{left:22px}
+.status{font-size:13.5px;color:var(--muted);margin:14px 4px 0;line-height:1.6}
+.status:empty{display:none}
+.status .err{color:#b3382c}
+.list{margin-top:12px}
+.card{background:var(--card);border:1px solid #e9e2d3;border-radius:16px;padding:16px;margin-bottom:14px;box-shadow:0 1px 2px rgba(60,50,20,.03)}
+.card.starred{border-color:#e6d3a3;background:#fffdf5;box-shadow:0 1px 3px rgba(160,130,60,.09)}
+.card-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.badge{background:var(--navy-2);color:#fff;border-radius:7px;padding:5px 9px;font-size:12.5px;font-weight:600;letter-spacing:.01em;line-height:1.15}
+.date{color:var(--muted);font-size:14px}
+.kwchip{border:1px solid #ded7c8;color:#6f7381;border-radius:7px;padding:4px 9px;font-size:13px;line-height:1.15}
+.card-title{margin:11px 0 0;font-size:18.5px;font-weight:500;line-height:1.5;color:#1d2333;word-break:break-word}
+mark{background:var(--mark);color:inherit;padding:0 1px;border-radius:3px}
+.authors{margin-top:9px;color:var(--muted);font-size:14.5px;line-height:1.5}
+.abs-toggle{margin-top:12px;background:none;border:0;padding:0;color:#5a5e6e;font-size:14.5px;cursor:pointer;font-family:inherit}
+.abs-body{margin-top:10px;border-radius:12px;background:#f9f5eb;padding:12px 14px;font-size:15px;line-height:1.7;color:#3c4152;white-space:pre-wrap}
+.actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px;padding-top:13px;border-top:1px dashed #e5ddcc}
+.btn{background:#fbf8f1;border:1px solid #e6dfd0;color:#3c4152;border-radius:10px;padding:8px 9px;font-size:13px;cursor:pointer;text-decoration:none;line-height:1.2;font-family:inherit;display:inline-block;white-space:nowrap;flex:none}
+.btn:active{background:#f3eee2}
+.btn.star.on{background:var(--amber-bg);border-color:var(--amber-line);color:var(--amber-ink);font-weight:600}
+.btn.del{background:#fffdf8;border-color:var(--danger-line);color:var(--danger)}
+.empty{color:var(--muted);font-size:15px;text-align:center;padding:40px 10px;line-height:1.9}
+#moreRow{display:none;margin-top:4px}
+.foot{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:var(--muted);font-size:14px;margin:18px 4px 0;line-height:1.7}
+.foot b{color:var(--ink);font-weight:600}
+.foot .restore{color:var(--amber-ink);text-decoration:underline;cursor:pointer;background:none;border:0;font-size:14px;padding:0;font-family:inherit}
+.toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#1f2536;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;transition:opacity .22s;pointer-events:none;z-index:9;max-width:86vw;text-align:center}
+.toast.show{opacity:.94}
+@media (max-width:480px){
+  body{padding:14px 12px 26px}
+  h1{font-size:20px}
+  .tagline{font-size:10px;letter-spacing:.13em}
+  .panel{padding:14px 14px 16px}
+  .card-title{font-size:17.5px}
+  .card{padding:14px}
+}
 </style>
 </head>
 <body>
-<h1>凝聚态文献雷达</h1>
-<div class="panel">
-  <div class="row">
-    <input id="kw" placeholder="关键词，逗号分隔 magnetism,spintronics" value="magnetism,spintronics">
-    <select id="days">
-      <option value="7">7天</option>
-      <option value="14">14天</option>
-      <option value="30" selected>30天</option>
-      <option value="90">90天</option>
-    </select>
-    <button id="fetchBtn">抓取</button>
-    <button class="secondary" id="resetDel">恢复删除</button>
+
+<header class="top">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 40 40" aria-hidden="true">
+      <ellipse cx="20" cy="20" rx="17" ry="7" transform="rotate(28 20 20)"/>
+      <ellipse cx="20" cy="20" rx="17" ry="7" transform="rotate(-28 20 20)"/>
+      <circle cx="20" cy="20" r="2.6" fill="currentColor" stroke="none"/>
+      <circle cx="32.5" cy="14" r="2" fill="currentColor" stroke="none"/>
+    </svg>
+    <div>
+      <h1>凝聚态文献雷达</h1>
+      <div class="tagline" id="tagline">MAGNETISM · SPINTRONICS</div>
+    </div>
   </div>
-  <div class="row">
-    <input id="issnInput" placeholder="输入ISSN添加期刊">
-    <button class="secondary" id="addIssn">加刊</button>
-  </div>
-  <div id="journalTags"></div>
-  <div id="status"></div>
-</div>
-<div id="list"></div>
-<div id="moreRow"><button id="moreBtn" class="secondary">加载更多</button></div>
-<div id="toast"></div>
+  <button class="icon-btn" id="refreshBtn" aria-label="抓取">
+    <svg id="refreshIcon" viewBox="0 0 24 24"><path d="M20 11.5a8 8 0 1 0-2.6 5.6"/><path d="M20.5 4v7.5H13"/></svg>
+  </button>
+</header>
+
+<main>
+  <section class="panel">
+    <div class="label">检索关键词</div>
+    <div class="chips" id="kwChips"></div>
+    <div class="input-row">
+      <input id="kwInput" placeholder="加一个关键词，如 skyrmion" autocomplete="off" enterkeyhint="done">
+      <button class="ghost" id="kwAdd">添加</button>
+    </div>
+
+    <div class="hr"></div>
+
+    <div class="label">期刊范围 · <span id="jCount"></span></div>
+    <div class="chips" id="jChips"></div>
+    <div class="mini-row">
+      <button class="ghost sm" id="presetBtn">常用 8 刊</button>
+      <button class="ghost sm" id="selAllBtn">全选</button>
+      <button class="ghost sm" id="selNoneBtn">清空</button>
+    </div>
+    <div class="input-row">
+      <input id="issnInput" placeholder="按 ISSN 加刊，如 2470-0045" autocomplete="off" enterkeyhint="done">
+      <button class="ghost" id="issnAdd">加刊</button>
+    </div>
+
+    <div class="hr"></div>
+
+    <div class="label">时间窗</div>
+    <div class="seg" id="seg">
+      <button data-days="7">近 7 天</button>
+      <button data-days="14">14 天</button>
+      <button data-days="30">30 天</button>
+      <button data-days="90">90 天</button>
+    </div>
+
+    <div class="toggles">
+      <label class="switch" id="synSwitch"><span class="track" id="synTrack"><i class="knob"></i></span><span>同义词扩展</span></label>
+      <label class="switch" id="allSwitch"><span class="track" id="allTrack"><i class="knob"></i></span><span>需含全部关键词</span></label>
+    </div>
+  </section>
+
+  <div class="status" id="status"></div>
+  <div class="list" id="list"></div>
+  <div id="moreRow"><button class="ghost wide" id="moreBtn">加载更多</button></div>
+
+  <footer class="foot">
+    <span id="footLeft">点右上角 ⟳ 开始抓取</span>
+    <span id="footRight"></span>
+  </footer>
+</main>
+
+<div class="toast" id="toast"></div>
 
 <script>
 "use strict";
 
-/* ---------- 常量 ---------- */
-const STORAGE_KEYS = { fav:"litRadarFav", del:"litRadarDel", journals:"litRadarJournals" };
-const PAGE_SIZE = 100;          // Crossref 每页条数
-const ARXIV_LIMIT = 50;         // arXiv(OpenAlex) 取最新多少条
+/* ============ 常量 ============ */
+const K = { prefs:"litRadar2.prefs", fav:"litRadarFav", del:"litRadarDel" };
+const PAGE_SIZE = 100;
+const ARXIV_LIMIT = 60;
 const DAY = 86400000;
-const sleep = ms => new Promise(r=>setTimeout(r, ms));
+const STALE_MS = 12 * 3600 * 1000;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-/* npj Spintronics 的正确 eISSN 是 2948-2119（旧版写的 2055-4742 查不到任何文章） */
-const defaultJournals = [
-  { name:"arXiv cond-mat", src:"openalex", active:true },
-  { name:"PRL", issns:["0031-9007"], active:true },
-  { name:"PRB", issns:["2469-9950"], active:true },
-  { name:"PRX", issns:["2160-3308"], active:true },
-  { name:"APL", issns:["0003-6951"], active:true },
-  { name:"JAP", issns:["0021-8979"], active:true },
-  { name:"Nat Phys", issns:["1745-2473"], active:true },
-  { name:"Nat Mater", issns:["1476-1122"], active:true },
-  { name:"Nano Lett", issns:["1530-6984"], active:true },
-  { name:"npj Spintronics", issns:["2948-2119"], active:true }
+const CATALOG = [
+  { id:"arxiv",        name:"arXiv",            src:"openalex" },
+  { id:"prl",          name:"PRL",              issns:["0031-9007"] },
+  { id:"prb",          name:"PRB",              issns:["2469-9950"] },
+  { id:"prx",          name:"PRX",              issns:["2160-3308"] },
+  { id:"prmaterials",  name:"PRMaterials",      issns:["2475-9953"] },
+  { id:"prapplied",    name:"PRApplied",        issns:["2331-7019"] },
+  { id:"prresearch",   name:"PRResearch",       issns:["2643-1564"] },
+  { id:"pra",          name:"PRA",              issns:["2469-9926"] },
+  { id:"apl",          name:"APL",              issns:["0003-6951"] },
+  { id:"jap",          name:"JAP",              issns:["0021-8979"] },
+  { id:"natphys",      name:"Nat. Phys.",       issns:["1745-2473"] },
+  { id:"natmater",     name:"Nat. Mater.",      issns:["1476-1122"] },
+  { id:"natnanotech",  name:"Nat. Nanotech.",   issns:["1748-3387"] },
+  { id:"natelectron",  name:"Nat. Electron.",   issns:["2520-1131"] },
+  { id:"natcommun",    name:"Nat. Commun.",     issns:["2041-1723"] },
+  { id:"natchem",      name:"Nat. Chem.",       issns:["1755-4330"] },
+  { id:"science",      name:"Science",          issns:["0036-8075"] },
+  { id:"nature",       name:"Nature",           issns:["0028-0836"] },
+  { id:"pnas",         name:"PNAS",             issns:["0027-8424"] },
+  { id:"npjspin",      name:"npj Spintronics",  issns:["2948-2119"] },
+  { id:"npjcm",        name:"npj Comput. Mater.", issns:["2057-3960"] },
+  { id:"advmater",     name:"Adv. Mater.",      issns:["0935-9648"] },
+  { id:"nanolett",     name:"Nano Lett.",       issns:["1530-6984"] },
+  { id:"acsnano",      name:"ACS Nano",         issns:["1936-0851"] },
+  { id:"2dmater",      name:"2D Materials",     issns:["2053-1583"] }
 ];
 
-/* ---------- 状态 ---------- */
-const state = {
-  items: [], kw: [], days: 30,
-  crTotal: 0, crLoaded: 0, arxivCount: 0,
-  fetching: false
-};
+const PRESET_8 = ["arxiv","prl","prb","prx","natphys","natmater","natcommun","prmaterials"];
+const DEFAULT_SEL = ["arxiv","prl","prb","prx","prmaterials","prapplied","prresearch","pra",
+                     "natphys","natmater","natnanotech","natelectron","natcommun","npjspin",
+                     "science","nature","pnas","nanolett"];
 
-/* ---------- 本地存储 ---------- */
-function loadJournals(){
+/* 同义词分组：关键词命中任一同义词即整组扩展 */
+const SYNONYMS = [
+  ["magnet","magnetic","magnetism","magnon","magnons","magnonic","ferromagnet","ferromagnetic",
+   "ferrimagnet","ferrimagnetic","antiferromagnet","antiferromagnetic","antiferromagnets",
+   "metamagnetic","magnetization","magnetisation","magnetoresistance","magnetostriction",
+   "magnetoelectric","skyrmion","skyrmions"],
+  ["spin","spins","spintronic","spintronics","spin-orbit","spin–orbit","spinor","spinors",
+   "spinon","spinons","spin-polarized","spin-polarised","spin pumping","spin-wave","spin wave",
+   "spin hall","spin-seebeck","spin valve"],
+  ["skyrmion","skyrmions","skyrmionic","skyrmionics","bubble"],
+  ["magnon","magnons","magnonic","spin wave","spin-wave"],
+  ["topolog","topological","topology","topologically","weyl","dirac","chern","majorana","braiding","nodal","hopfion","hopfions"],
+  ["superconduct","superconducting","superconductor","superconductors","superconductivity"],
+  ["ferroelectr","ferroelectric","ferroelectricity","multiferroic","multiferroics","piezoelectric"],
+  ["valley","valleytronics","valleytronic"],
+  ["2d","two-dimensional","monolayer","bilayer","trilayer","graphene","moiré","moire","twisted",
+   "van der waals","tmd","transition metal dichalcogenide","heterostructure","heterostructures"],
+  ["quantum","qubit","qubits","quantum dot","quantum dots"],
+  ["exchange","exchange bias","dmi","dzyaloshinskii","moriya","moríya"],
+  ["domain wall","domain walls","skyrmion","skyrmions"]
+];
+
+const SHORTS = [
+  [/^physical review letters/i, "PRL"],
+  [/^physical review b/i, "PRB"],
+  [/^physical review x/i, "PRX"],
+  [/^physical review materials/i, "PRMaterials"],
+  [/^physical review applied/i, "PRApplied"],
+  [/^physical review research/i, "PRResearch"],
+  [/^physical review a/i, "PRA"],
+  [/^applied physics letters/i, "APL"],
+  [/^journal of applied physics/i, "JAP"],
+  [/^nature physics/i, "Nat. Phys."],
+  [/^nature materials/i, "Nat. Mater."],
+  [/^nature nanotechnology/i, "Nat. Nanotech."],
+  [/^nature electronics/i, "Nat. Electron."],
+  [/^nature communications/i, "Nat. Commun."],
+  [/^nature chemistry/i, "Nat. Chem."],
+  [/^nature$/i, "Nature"],
+  [/^science$/i, "Science"],
+  [/^proceedings of the national academy/i, "PNAS"],
+  [/^npj spintronics/i, "npj Spintronics"],
+  [/^npj computational materials/i, "npj CM"],
+  [/^advanced materials/i, "Adv. Mater."],
+  [/^nano letters/i, "Nano Lett."],
+  [/^acs nano/i, "ACS Nano"],
+  [/^2d materials/i, "2D Mater."],
+  [/arxiv/i, "arXiv"]
+];
+
+/* ============ 本地状态 ============ */
+function loadPrefs(){
+  let p = null;
+  try { p = JSON.parse(localStorage.getItem(K.prefs)); } catch(e){}
+  if(p && p.v === 2){
+    p.kws = Array.isArray(p.kws) ? p.kws.filter(x => typeof x === "string" && x.trim()) : [];
+    p.sel = Array.isArray(p.sel) ? p.sel.filter(id => CATALOG.some(c => c.id === id)) : DEFAULT_SEL.slice();
+    p.custom = Array.isArray(p.custom) ? p.custom.filter(c => c && c.name && Array.isArray(c.issns) && c.issns.length) : [];
+    p.days = [7,14,30,90].indexOf(+p.days) >= 0 ? +p.days : 7;
+    p.syn = p.syn !== false;
+    p.all = !!p.all;
+    p.last = p.last && p.last.ts ? p.last : null;
+    return p;
+  }
+
+  /* 旧版（litRadar1）迁移：journals 数组 + issns/issn + active */
+  const sel = new Set();
+  const custom = [];
   let raw = null;
-  try { raw = JSON.parse(localStorage.getItem(STORAGE_KEYS.journals)); } catch(e){}
-  if(!Array.isArray(raw) || !raw.length) return defaultJournals.map(j=>Object.assign({}, j));
-  const out = [];
-  let hasArxiv = false;
-  raw.forEach(j=>{
-    if(!j || !j.name) return;
-    if(j.src === "openalex" || j.issn === "arxiv" || /arxiv/i.test(j.name)){
-      if(hasArxiv) return;
-      hasArxiv = true;
-      out.push({ name:j.name, src:"openalex", active:j.active !== false });
-      return;
-    }
-    let issns = Array.isArray(j.issns) ? j.issns.slice() : [];
-    if(!issns.length && j.issn && j.issn !== "arxiv") issns = [String(j.issn)];
-    if(/npj\s*spintronics/i.test(j.name)) issns = ["2948-2119"];
-    if(!issns.length) return;
-    out.push({ name:j.name, issns, active:j.active !== false, custom:!!j.custom });
-  });
-  if(!hasArxiv) out.unshift({ name:"arXiv cond-mat", src:"openalex", active:true });
-  return out.length ? out : defaultJournals.map(j=>Object.assign({}, j));
+  try { raw = JSON.parse(localStorage.getItem("litRadarJournals")); } catch(e){}
+  if(Array.isArray(raw) && raw.length){
+    raw.forEach(j=>{
+      if(!j || !j.name) return;
+      if(j.src === "openalex" || j.issn === "arxiv" || /arxiv/i.test(j.name)){
+        if(j.active !== false) sel.add("arxiv");
+        return;
+      }
+      if(j.active === false) return;
+      let issns = Array.isArray(j.issns) ? j.issns.slice() : (j.issn ? [String(j.issn)] : []);
+      if(/npj\s*spintronics/i.test(j.name)) issns = ["2948-2119"];
+      if(!issns.length) return;
+      const hit = CATALOG.find(c => c.issns && c.issns.some(i => issns.indexOf(i) >= 0));
+      if(hit) sel.add(hit.id);
+      else custom.push({ name:j.name, issns, on:true });
+    });
+  }
+  if(!sel.size) DEFAULT_SEL.forEach(id => sel.add(id));
+  return { v:2, kws:["magnetism","spintronics"], sel:[...sel], custom, days:7, syn:true, all:false, last:null };
 }
 
-let journals = loadJournals();
-const fav = new Set(JSON.parse(localStorage.getItem(STORAGE_KEYS.fav) || "[]"));
-const del = new Set(JSON.parse(localStorage.getItem(STORAGE_KEYS.del) || "[]"));
+let prefs = loadPrefs();
+const fav = new Set(JSON.parse(localStorage.getItem(K.fav) || "[]"));
+const del = new Set(JSON.parse(localStorage.getItem(K.del) || "[]"));
 
-function save(){
-  localStorage.setItem(STORAGE_KEYS.journals, JSON.stringify(journals));
-  localStorage.setItem(STORAGE_KEYS.fav, JSON.stringify([...fav]));
-  localStorage.setItem(STORAGE_KEYS.del, JSON.stringify([...del]));
+const state = { items:[], crTotal:0, crLoaded:0, arxivCount:0, fetching:false, hits:0 };
+
+function savePrefs(){
+  localStorage.setItem(K.prefs, JSON.stringify(prefs));
+  localStorage.setItem(K.fav, JSON.stringify([...fav]));
+  localStorage.setItem(K.del, JSON.stringify([...del]));
 }
 
-/* ---------- 小工具 ---------- */
+/* ============ 工具 ============ */
+const $ = id => document.getElementById(id);
+
 function decodeEntities(s){
   return String(s)
     .replace(/&nbsp;/g, " ")
@@ -138,92 +333,118 @@ function decodeEntities(s){
     .replace(/&amp;/g, "&");
 }
 
-/* Crossref 标题里常混入 <jats:*> / MathML 标签与换行，清掉 */
+/* Crossref 标题常含 JATS / MathML 标签 */
 function tidy(s){
   if(!s) return "";
-  let t = String(s).replace(/<[^>]*>/g, " ");
-  t = decodeEntities(t);
-  return t.replace(/\s+/g, " ").trim();
+  return decodeEntities(String(s).replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
 }
 
 function escapeHtml(s){
   return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[c]);
 }
 
+function pad2(n){ n = String(n); return n.length < 2 ? "0" + n : n; }
+
 function dayStart(days){
   return new Date(Date.now() - days*DAY).toISOString().slice(0, 10);
 }
 
-function pad2(n){ n = String(n); return n.length < 2 ? "0" + n : n; }
-
-/* 作者只显示前 5 位，避免 PRB 那种十几位作者刷屏 */
 function fmtAuthors(list){
   const names = (list || []).filter(Boolean);
-  if(names.length <= 5) return names.join(", ");
-  return names.slice(0, 5).join(", ") + " 等 " + names.length + " 人";
+  if(names.length <= 6) return names.join(", ");
+  return names.slice(0, 6).join(", ") + " 等 " + names.length + " 人";
+}
+
+function journalShort(name){
+  const n = String(name || "").trim();
+  for(let i = 0; i < SHORTS.length; i++) if(SHORTS[i][0].test(n)) return SHORTS[i][1];
+  const w = n.split(/[\s:]+/)[0];
+  return w ? w.slice(0, 12) : "—";
+}
+
+function fmtWhen(ts){
+  const d = new Date(ts);
+  return (d.getMonth()+1) + "/" + d.getDate() + " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes());
 }
 
 function toast(msg){
-  const el = document.getElementById("toast");
+  const el = $("toast");
   el.textContent = msg;
   el.classList.add("show");
   clearTimeout(toast._t);
-  toast._t = setTimeout(()=>el.classList.remove("show"), 1800);
+  toast._t = setTimeout(()=>el.classList.remove("show"), 1900);
 }
 
-function setStatus(html){ document.getElementById("status").innerHTML = html; }
-function setMoreVisible(v){ document.getElementById("moreRow").style.display = v ? "block" : "none"; }
-
-function matchKeyword(title, abstract, kwList){
-  const all = (String(title||"") + " " + String(abstract||"")).toLowerCase();
-  return kwList.some(k => all.indexOf(k.toLowerCase()) >= 0);
-}
-
-function highlightTitle(title, kwList){
-  let html = escapeHtml(title);
-  kwList.slice().sort((a, b) => b.length - a.length).forEach(k=>{
-    if(!k) return;
-    const safe = k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    html = html.replace(new RegExp(safe, "gi"), m => "<mark>" + m + "</mark>");
+/* ============ 关键词 / 同义词 ============ */
+function termsFor(kw){
+  const k = kw.toLowerCase().trim();
+  const out = [k];
+  if(!prefs.syn) return out;
+  SYNONYMS.forEach(group=>{
+    if(group.some(t => t.indexOf(k) >= 0 || k.indexOf(t) >= 0)){
+      group.forEach(t=>{ if(out.indexOf(t) < 0) out.push(t); });
+    }
   });
-  return html;
+  return out;
 }
 
-/* ---------- 网络层：带重试 ---------- */
+function activeTerms(){
+  const out = [];
+  prefs.kws.forEach(kw => termsFor(kw).forEach(t=>{ if(out.indexOf(t) < 0) out.push(t); }));
+  return out.sort((a, b) => b.length - a.length);
+}
+
+function chipsFor(item){
+  const text = (item.title + " " + (item.abstract || "")).toLowerCase();
+  return prefs.kws.filter(kw => termsFor(kw).some(t => text.indexOf(t) >= 0));
+}
+
+function isHit(item){
+  if(!prefs.kws.length) return true;
+  const chips = chipsFor(item);
+  if(prefs.all) return chips.length === prefs.kws.length;
+  return chips.length > 0;
+}
+
+function highlightTitle(title){
+  const terms = activeTerms().filter(Boolean);
+  const safe = escapeHtml(title);
+  if(!terms.length) return safe;
+  /* 单次替换：长词优先，避免 <mark> 嵌套 */
+  const alts = terms.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  return safe.replace(new RegExp(alts, "gi"), m => "<mark>" + m + "</mark>");
+}
+
+/* ============ 网络 ============ */
 async function jsonFetch(url, label, tries){
   tries = tries || 3;
   let lastErr = null;
   for(let attempt = 0; attempt < tries; attempt++){
     try{
-      const res = await fetch(url, { cache: "no-store", headers: { Accept: "application/json" } });
+      const res = await fetch(url, { cache:"no-store", headers:{ Accept:"application/json" } });
       if(res.ok) return await res.json();
       const status = res.status;
       if(status === 429 || status === 503 || status === 509 || status >= 500){
-        lastErr = new Error((label || "") + " 被限流或服务繁忙（HTTP " + status + "），已自动重试");
+        lastErr = new Error((label||"") + " 被限流或服务繁忙（HTTP " + status + "）");
         await sleep(attempt === 0 ? 2500 : 6000);
         continue;
       }
       let detail = "";
       try { detail = (await res.text()).slice(0, 100); } catch(e){}
-      lastErr = new Error((label || "") + " 请求失败（HTTP " + status + "）" + (detail ? " " + detail : ""));
+      lastErr = new Error((label||"") + " 请求失败（HTTP " + status + "）" + (detail ? " " + detail : ""));
       if(status === 400 || status === 401 || status === 403 || status === 404) break;
     }catch(e){
-      lastErr = new Error((label || "") + " 网络异常：" + (e && e.message ? e.message : String(e)));
+      lastErr = new Error((label||"") + " 网络异常：" + (e && e.message ? e.message : String(e)));
       await sleep(1500 * (attempt + 1));
     }
   }
-  throw lastErr || new Error((label || "") + " 请求失败");
+  throw lastErr || new Error((label||"") + " 请求失败");
 }
 
-/* ---------- 数据源 URL ---------- */
 function buildCrossrefUrl(issns, days, offset){
-  const filter = ["from-pub-date:" + dayStart(days)]
-    .concat(issns.map(i => "issn:" + i))
-    .join(",");
+  const filter = ["from-pub-date:" + dayStart(days)].concat(issns.map(i => "issn:" + i)).join(",");
   return "https://api.crossref.org/works?filter=" + filter +
-    "&rows=" + PAGE_SIZE +
-    "&sort=published&order=desc" +
-    "&offset=" + (offset || 0) +
+    "&rows=" + PAGE_SIZE + "&sort=published&order=desc&offset=" + (offset || 0) +
     "&select=DOI,title,author,container-title,published";
 }
 
@@ -232,17 +453,14 @@ function buildArxivUrl(days){
     ",primary_topic.subfield.id:3104" +
     ",from_publication_date:" + dayStart(days);
   return "https://api.openalex.org/works?filter=" + filter +
-    "&per-page=" + ARXIV_LIMIT +
-    "&sort=publication_date:desc" +
+    "&per-page=" + ARXIV_LIMIT + "&sort=publication_date:desc" +
     "&select=id,doi,title,publication_date,authorships,primary_location";
 }
 
-/* ---------- 归一化 ---------- */
 function toCrossrefItem(it){
   if(!it) return null;
   const doi = String(it.DOI || "").toLowerCase();
   const parts = (it.published && it.published["date-parts"] && it.published["date-parts"][0]) || [];
-  const date = parts.filter(x => x != null).map((v, i) => i === 0 ? String(v) : pad2(v)).join("-");
   return {
     key: doi || ("cr-" + Math.random().toString(36).slice(2)),
     doi: doi,
@@ -250,16 +468,14 @@ function toCrossrefItem(it){
     title: tidy(it.title && it.title[0]) || "(无标题)",
     authors: fmtAuthors((it.author || []).map(a => a.family || a.name || "")),
     journal: tidy((it["container-title"] || [])[0] || ""),
-    date: date
+    date: parts.filter(x => x != null).map((v, i) => i === 0 ? String(v) : pad2(v)).join("-")
   };
 }
 
 function toOpenAlexItem(w){
   if(!w) return null;
   const doi = String(w.doi || "").replace(/^https?:\/\/(dx\.)?doi\.org\//i, "").toLowerCase();
-  const loc = w.primary_location || {};
-  const src = loc.source || {};
-  const name = src.display_name || src.host_organization_name || "arXiv";
+  const src = (w.primary_location && w.primary_location.source) || {};
   const oaId = w.id ? String(w.id).split("/").pop() : "";
   return {
     key: doi || oaId || ("oa-" + Math.random().toString(36).slice(2)),
@@ -267,8 +483,8 @@ function toOpenAlexItem(w){
     oaId: oaId,
     src: "openalex",
     title: tidy(w.title) || "(无标题)",
-    authors: (w.authorships || []).map(a => a.author && a.author.display_name).filter(Boolean).join(", "),
-    journal: tidy(name),
+    authors: fmtAuthors((w.authorships || []).map(a => a.author && a.author.display_name)),
+    journal: tidy(src.display_name || src.host_organization_name || "arXiv"),
     date: w.publication_date || ""
   };
 }
@@ -276,18 +492,14 @@ function toOpenAlexItem(w){
 function invertToText(inv){
   if(!inv) return "";
   const words = [];
-  Object.keys(inv).forEach(w => {
-    (inv[w] || []).forEach(p => { words[p] = w; });
-  });
+  Object.keys(inv).forEach(w => { (inv[w] || []).forEach(p => { words[p] = w; }); });
   return words.filter(Boolean).join(" ").trim();
 }
 
-/* ---------- 抓取 ---------- */
 async function fetchCrossrefPage(issns, days, offset){
   const d = await jsonFetch(buildCrossrefUrl(issns, days, offset), "Crossref");
   const msg = (d && d.message) || {};
-  const items = (msg.items || []).map(toCrossrefItem).filter(Boolean);
-  return { items, total: msg["total-results"] || 0 };
+  return { items: (msg.items || []).map(toCrossrefItem).filter(Boolean), total: msg["total-results"] || 0 };
 }
 
 async function fetchArxiv(days){
@@ -311,12 +523,18 @@ async function loadAbstract(item){
   return abs;
 }
 
-function activeCrossrefIssns(){
+/* ============ 选择 / 计数 ============ */
+function selectedIssns(){
   const out = [];
-  journals.forEach(j => {
-    if(j.active && j.src !== "openalex" && j.issns) out.push(...j.issns);
+  CATALOG.forEach(c=>{
+    if(c.issns && prefs.sel.indexOf(c.id) >= 0) out.push(...c.issns);
   });
+  prefs.custom.forEach(c=>{ if(c.on !== false) out.push(...c.issns); });
   return out;
+}
+
+function selectedCount(){
+  return prefs.sel.length + prefs.custom.filter(c => c.on !== false).length;
 }
 
 function dedupe(items){
@@ -324,8 +542,7 @@ function dedupe(items){
   return items.filter(it=>{
     const k = it.doi || it.key;
     if(seen.has(k)) return false;
-    seen.add(k);
-    return true;
+    seen.add(k); return true;
   });
 }
 
@@ -333,234 +550,373 @@ function sortByDate(items){
   return items.sort((a, b) => String(b.date).localeCompare(String(a.date)));
 }
 
+/* ============ 渲染 ============ */
+function renderTop(){
+  $("tagline").textContent = prefs.kws.length
+    ? prefs.kws.map(k => k.toUpperCase()).join(" · ")
+    : "MAGNETISM · SPINTRONICS";
+
+  /* 关键词 */
+  const kws = $("kwChips");
+  kws.innerHTML = "";
+  prefs.kws.forEach(kw=>{
+    const b = document.createElement("button");
+    b.className = "kw";
+    b.type = "button";
+    b.innerHTML = escapeHtml(kw) + ' <i>×</i>';
+    b.onclick = ()=>{ prefs.kws = prefs.kws.filter(k => k !== kw); savePrefs(); refreshAll(); };
+    kws.appendChild(b);
+  });
+
+  /* 期刊 */
+  const jc = $("jChips");
+  jc.innerHTML = "";
+  CATALOG.forEach(c=>{
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "wchip" + (prefs.sel.indexOf(c.id) >= 0 ? " on" : "");
+    b.textContent = c.name;
+    b.onclick = ()=>{
+      const i = prefs.sel.indexOf(c.id);
+      if(i >= 0) prefs.sel.splice(i, 1); else prefs.sel.push(c.id);
+      savePrefs(); renderTop();
+    };
+    jc.appendChild(b);
+  });
+  prefs.custom.forEach(c=>{
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "wchip cust" + (c.on !== false ? " on" : "");
+    b.innerHTML = escapeHtml(c.name) + ' <i>×</i>';
+    b.onclick = ev=>{
+      if(ev.target && ev.target.tagName === "I"){
+        prefs.custom = prefs.custom.filter(x => x !== c);
+      }else{
+        c.on = c.on === false;
+      }
+      savePrefs(); renderTop();
+    };
+    jc.appendChild(b);
+  });
+  const custOn = prefs.custom.filter(c => c.on !== false).length;
+  $("jCount").innerHTML = "已选 <b>" + selectedCount() + "</b> 刊" +
+    (custOn ? "（含自定义 " + custOn + " 刊）" : "");
+
+  /* 时间窗 / 开关 */
+  [...$("seg").children].forEach(b=>{
+    b.classList.toggle("on", +b.dataset.days === prefs.days);
+  });
+  $("synTrack").classList.toggle("on", !!prefs.syn);
+  $("allTrack").classList.toggle("on", !!prefs.all);
+}
+
+function cardHtml(item){
+  const key = item.doi || item.key;
+  const chips = chipsFor(item);
+  const isFav = fav.has(key);
+  const open = item.abstract !== undefined;
+  const absText = open ? (item.abstract || "该条目未提供摘要（出版商未公开）。") : "";
+  return '<article class="card' + (isFav ? " starred" : "") + '" data-key="' + escapeHtml(item.key) + '">' +
+      '<div class="card-head">' +
+        '<span class="badge">' + escapeHtml(journalShort(item.journal)) + "</span>" +
+        '<span class="date">' + escapeHtml(item.date) + "</span>" +
+        '<span class="kwchips">' + chips.map(c => '<span class="kwchip">' + escapeHtml(c) + "</span>").join("") + "</span>" +
+      "</div>" +
+      '<h2 class="card-title">' + highlightTitle(item.title) + "</h2>" +
+      (item.authors ? '<div class="authors">' + escapeHtml(item.authors) + "</div>" : "") +
+      '<button class="abs-toggle" type="button">' + (open ? "收起摘要 ▴" : "点击载入摘要 ▾") + "</button>" +
+      '<div class="abs-body"' + (open ? "" : " hidden") + ">" + escapeHtml(absText) + "</div>" +
+      '<div class="actions">' +
+        '<a class="btn" href="' + (item.doi ? "https://doi.org/" + item.doi : "#") + '" target="_blank" rel="noopener">原文 ↗</a>' +
+        '<button class="btn act-copy" type="button">复制题录</button>' +
+        '<button class="btn star' + (isFav ? " on" : "") + ' act-fav" type="button">' + (isFav ? "★ 已收藏" : "☆ 收藏") + "</button>" +
+        '<button class="btn act-share" type="button">转发</button>' +
+        '<button class="btn del act-del" type="button">删除</button>' +
+      "</div>" +
+    "</article>";
+}
+
+function visibleItems(){
+  return state.items.filter(it => !del.has(it.doi || it.key));
+}
+
+function renderList(){
+  const shown = visibleItems();
+  const hits = shown.filter(isHit);
+  state.hits = hits.length;
+  $("list").innerHTML = hits.length
+    ? hits.map(cardHtml).join("")
+    : '<div class="empty">' + (state.items.length
+        ? "没有命中的文献<br>共抓取 " + shown.length + " 篇，可调整关键词、时间窗或期刊范围后重新抓取"
+        : "还没有数据<br>点右上角 ⟳ 抓取最近 " + prefs.days + " 天的文献") + "</div>";
+  $("moreRow").style.display = (state.crLoaded > 0 && state.crLoaded < state.crTotal) ? "block" : "none";
+  renderFoot();
+}
+
+function renderFoot(){
+  const fetched = visibleItems().length;
+  const stale = !prefs.last || (Date.now() - prefs.last.ts > STALE_MS);
+  let left;
+  if(state.items.length){
+    left = "命中 <b>" + state.hits + "</b> 篇 · 抓取 <b>" + fetched + "</b> 篇" +
+      (stale ? " · 建议刷新" : "");
+  }else if(prefs.last){
+    left = "上次抓取 <b>" + prefs.last.fetched + "</b> 篇 · 建议刷新";
+  }else{
+    left = "点右上角 ⟳ 开始抓取";
+  }
+  if(del.size){
+    left += ' · <button class="restore" id="restoreBtn" type="button">恢复 ' + del.size + " 条已删</button>";
+  }
+  $("footLeft").innerHTML = left;
+  $("footRight").textContent = prefs.last ? "更新 " + fmtWhen(prefs.last.ts) : "";
+  const rb = $("restoreBtn");
+  if(rb) rb.onclick = ()=>{
+    del.clear(); savePrefs();
+    renderList(); renderTop(); toast("已恢复全部删除的条目");
+  };
+}
+
+function setStatus(html){
+  $("status").innerHTML = html || "";
+}
+
+/* ============ 抓取 ============ */
 async function runFetch(){
   if(state.fetching) return;
-  state.fetching = true;
-  const mainBtn = document.getElementById("fetchBtn");
-  mainBtn.disabled = true; mainBtn.textContent = "抓取中…";
-  state.items = []; state.crTotal = 0; state.crLoaded = 0; state.arxivCount = 0;
-  state.kw = document.getElementById("kw").value.split(",").map(s => s.trim()).filter(Boolean);
-  state.days = Number(document.getElementById("days").value) || 30;
-  document.getElementById("list").innerHTML = "";
-  setMoreVisible(false);
-  setStatus("正在抓取…");
+  if(!prefs.kws.length) { toast("先加一个关键词"); return; }
+  const issns = selectedIssns();
+  const useArxiv = prefs.sel.indexOf("arxiv") >= 0;
+  if(!issns.length && !useArxiv){ toast("至少选一个期刊"); return; }
 
-  const issns = activeCrossrefIssns();
-  const useArxiv = journals.some(j => j.active && j.src === "openalex");
+  state.fetching = true;
+  const btn = $("refreshBtn");
+  btn.disabled = true;
+  $("refreshIcon").classList.add("spin");
+  setStatus("正在抓取最近 " + prefs.days + " 天的文献…");
+
+  state.items = []; state.crTotal = 0; state.crLoaded = 0; state.arxivCount = 0;
+  $("list").innerHTML = "";
+  $("moreRow").style.display = "none";
+
   const errors = [];
   const tasks = [];
 
   if(issns.length){
-    tasks.push(
-      fetchCrossrefPage(issns, state.days, 0).then(r=>{
-        state.items = state.items.concat(r.items);
-        state.crTotal = r.total;
-        state.crLoaded = r.items.length;
-      }).catch(e => { errors.push("Crossref 期刊：" + e.message); })
-    );
-  }else{
-    errors.push("没有启用任何 Crossref 期刊");
+    tasks.push(fetchCrossrefPage(issns, prefs.days, 0).then(r=>{
+      state.items = state.items.concat(r.items);
+      state.crTotal = r.total;
+      state.crLoaded = r.items.length;
+    }).catch(e => errors.push("Crossref：" + e.message)));
   }
-
   if(useArxiv){
-    tasks.push(
-      fetchArxiv(state.days).then(items=>{
-        state.items = state.items.concat(items);
-        state.arxivCount = items.length;
-      }).catch(e => { errors.push("arXiv：" + e.message); })
-    );
+    tasks.push(fetchArxiv(prefs.days).then(items=>{
+      state.items = state.items.concat(items);
+      state.arxivCount = items.length;
+    }).catch(e => errors.push("arXiv：" + e.message)));
   }
 
   await Promise.all(tasks);
 
   state.items = sortByDate(dedupe(state.items));
-  renderList();
+  prefs.last = {
+    ts: Date.now(),
+    fetched: state.items.length,
+    total: state.crTotal,
+    arxiv: state.arxivCount
+  };
+  savePrefs();
+
   state.fetching = false;
-  mainBtn.disabled = false; mainBtn.textContent = "抓取";
-  updateStatus(errors);
+  btn.disabled = false;
+  $("refreshIcon").classList.remove("spin");
+
+  renderList();
+  const parts = [];
+  parts.push("Crossref " + Math.min(state.crLoaded, state.crTotal) + "/" + state.crTotal + " 条");
+  if(useArxiv) parts.push("arXiv " + state.arxivCount + " 条");
+  setStatus(errors.length
+    ? errors.map(e => '<span class="err">⚠ ' + escapeHtml(e) + "</span>").join("<br>")
+    : parts.join(" · "));
 }
 
 async function loadMore(){
   if(state.fetching) return;
-  const issns = activeCrossrefIssns();
+  const issns = selectedIssns();
   if(!issns.length || state.crLoaded >= state.crTotal) return;
   state.fetching = true;
-  const btn = document.getElementById("moreBtn");
+  const btn = $("moreBtn");
   btn.disabled = true; btn.textContent = "加载中…";
   try{
-    const r = await fetchCrossrefPage(issns, state.days, state.crLoaded);
+    const r = await fetchCrossrefPage(issns, prefs.days, state.crLoaded);
     state.items = sortByDate(dedupe(state.items.concat(r.items)));
     state.crLoaded += r.items.length;
     state.crTotal = r.total || state.crTotal;
     renderList();
-    updateStatus([]);
   }catch(e){
-    updateStatus(["加载更多失败：" + e.message]);
+    setStatus('<span class="err">⚠ 加载更多失败：' + escapeHtml(e.message) + "</span>");
   }finally{
     state.fetching = false;
     btn.disabled = false; btn.textContent = "加载更多";
   }
 }
 
-function updateStatus(errors){
-  errors = errors || [];
-  const parts = [];
-  if(state.crTotal){
-    parts.push("Crossref：已载入 " + Math.min(state.crLoaded, state.crTotal) + " / " + state.crTotal + " 条");
-  }else if(!errors.some(e => e.indexOf("Crossref") === 0)){
-    parts.push("Crossref：0 条");
-  }
-  if(journals.some(j => j.active && j.src === "openalex")){
-    parts.push("arXiv：" + state.arxivCount + " 条（最新 " + ARXIV_LIMIT + " 条）");
-  }
-  const visible = state.items.filter(it => !del.has(it.doi || it.key)).length;
-  let html = "共 " + visible + " 条 · " + parts.join(" · ");
-  if(errors.length){
-    html += errors.map(e => '<span class="err">⚠ ' + escapeHtml(e) + "</span>").join("");
-  }
-  setStatus(html);
-  setMoreVisible(state.crLoaded > 0 && state.crLoaded < state.crTotal);
+/* ============ 交互 ============ */
+$("refreshBtn").onclick = runFetch;
+$("moreBtn").onclick = loadMore;
+
+$("kwAdd").onclick = addKeyword;
+$("kwInput").addEventListener("keydown", e=>{ if(e.key === "Enter") addKeyword(); });
+
+function addKeyword(){
+  const el = $("kwInput");
+  const v = el.value.trim();
+  if(!v) return;
+  if(prefs.kws.some(k => k.toLowerCase() === v.toLowerCase())){ el.value = ""; return; }
+  prefs.kws.push(v);
+  el.value = "";
+  savePrefs(); refreshAll();
 }
 
-/* ---------- 渲染 ---------- */
-function renderList(){
-  const wrap = document.getElementById("list");
-  const kw = state.kw;
-  const html = state.items
-    .filter(it => !del.has(it.doi || it.key))
-    .map(it=>{
-      const hit = kw.length && matchKeyword(it.title, it.abstract, kw);
-      const isFav = fav.has(it.doi || it.key);
-      const link = it.doi ? "https://doi.org/" + it.doi : "#";
-      const meta = [it.authors, it.journal, it.date].filter(Boolean).join(" | ");
-      return '<div class="item' + (hit ? " hit" : "") + '" data-key="' + escapeHtml(it.key) + '">' +
-        '<div class="title">' + highlightTitle(it.title, kw) + "</div>" +
-        '<div class="meta">' + escapeHtml(meta) + "</div>" +
-        '<div class="action-bar">' +
-          '<button class="secondary summaryBtn">展开摘要</button>' +
-          '<button class="secondary favBtn">' + (isFav ? "★收藏" : "☆收藏") + "</button>" +
-          '<button class="danger delBtn">删除</button>' +
-          '<button class="share shareBtn">分享</button>' +
-          '<a href="' + link + '" target="_blank" rel="noopener"><button class="secondary">原文</button></a>' +
-        "</div>" +
-        '<div class="summary" style="display:none"></div>' +
-      "</div>";
-    }).join("");
-  wrap.innerHTML = html;
-}
+$("presetBtn").onclick = ()=>{ prefs.sel = PRESET_8.slice(); savePrefs(); renderTop(); };
+$("selAllBtn").onclick = ()=>{ prefs.sel = CATALOG.map(c => c.id); savePrefs(); renderTop(); };
+$("selNoneBtn").onclick = ()=>{ prefs.sel = []; savePrefs(); renderTop(); };
 
-function findItem(el){
-  const item = el.closest(".item");
-  if(!item) return null;
-  const key = item.dataset.key;
-  return state.items.find(x => x.key === key) || null;
-}
+$("issnAdd").onclick = addIssn;
+$("issnInput").addEventListener("keydown", e=>{ if(e.key === "Enter") addIssn(); });
 
-/* ---------- 事件 ---------- */
-document.getElementById("list").addEventListener("click", async function(e){
-  const btn = e.target.closest("button");
-  if(!btn) return;
-  const wrap = e.target.closest(".item");
-  const item = findItem(e.target);
-  if(!wrap || !item) return;
-  const key = item.doi || item.key;
-
-  if(btn.classList.contains("summaryBtn")){
-    const sum = wrap.querySelector(".summary");
-    const open = sum.style.display === "block";
-    if(open){
-      sum.style.display = "none";
-      btn.textContent = "展开摘要";
-      return;
-    }
-    if(!sum.dataset.loaded){
-      btn.disabled = true; btn.textContent = "加载中…";
-      const abs = await loadAbstract(item);
-      sum.textContent = abs || "该条目未提供摘要（出版商未公开）。";
-      sum.dataset.loaded = "1";
-      btn.disabled = false;
-      if(abs && state.kw.length && matchKeyword(item.title, abs, state.kw)) wrap.classList.add("hit");
-    }
-    sum.style.display = "block";
-    btn.textContent = "收起摘要";
-    return;
-  }
-
-  if(btn.classList.contains("favBtn")){
-    if(fav.has(key)){ fav.delete(key); btn.textContent = "☆收藏"; }
-    else { fav.add(key); btn.textContent = "★收藏"; }
-    save();
-    return;
-  }
-
-  if(btn.classList.contains("delBtn")){
-    del.add(key); save(); wrap.remove(); updateStatus([]);
-    return;
-  }
-
-  if(btn.classList.contains("shareBtn")){
-    const link = item.doi ? "https://doi.org/" + item.doi : "";
-    const text = item.title + (link ? "\n" + link : "");
-    if(navigator.share){
-      try{ await navigator.share({ title:item.title, text:text, url:link || undefined }); }
-      catch(err){ /* 用户取消 */ }
-    }else if(navigator.clipboard && navigator.clipboard.writeText){
-      try{ await navigator.clipboard.writeText(text); toast("已复制到剪贴板"); }
-      catch(err){ toast("复制失败，请手动选择"); }
-    }else{
-      toast("当前环境不支持分享");
-    }
-  }
-});
-
-document.getElementById("fetchBtn").onclick = runFetch;
-document.getElementById("moreBtn").onclick = loadMore;
-document.getElementById("resetDel").onclick = ()=>{
-  del.clear(); save();
-  if(state.items.length) { renderList(); updateStatus([]); toast("已恢复全部删除的条目"); }
-  else runFetch();
-};
-
-document.getElementById("addIssn").onclick = async function(){
-  const input = document.getElementById("issnInput");
+async function addIssn(){
+  const input = $("issnInput");
   const issn = input.value.trim();
   if(!issn) return;
-  const btn = this;
+  const btn = $("issnAdd");
   btn.disabled = true; btn.textContent = "查询中…";
   try{
     const d = await jsonFetch("https://api.crossref.org/journals/" + encodeURIComponent(issn), "Crossref 期刊查询", 2);
     const name = tidy(d && d.message && d.message.title) || issn;
-    journals.push({ name, issns:[issn], active:true, custom:true });
-    save(); renderJournals(); input.value = "";
-    toast("已添加：" + name);
+    const nos = (d && d.message && d.message.ISSN) || [issn];
+    const clean = nos.map(s => String(s).toUpperCase());
+    const known = CATALOG.find(c => c.issns && c.issns.some(i => clean.indexOf(i) >= 0));
+    if(known){
+      if(prefs.sel.indexOf(known.id) < 0) prefs.sel.push(known.id);
+      toast("已在列表里：" + known.name);
+    }else if(prefs.custom.some(c => c.issns.some(i => clean.indexOf(i) >= 0))){
+      toast("这个 ISSN 已经加过了");
+    }else{
+      prefs.custom.push({ name:name, issns:clean, on:true });
+      toast("已添加：" + name);
+    }
+    input.value = "";
+    savePrefs(); renderTop();
   }catch(e){
-    toast("未找到该 ISSN（" + e.message + "）");
+    toast("未找到该 ISSN");
   }finally{
     btn.disabled = false; btn.textContent = "加刊";
   }
-};
-
-function renderJournals(){
-  const wrap = document.getElementById("journalTags");
-  wrap.innerHTML = "";
-  journals.forEach((j, idx)=>{
-    const el = document.createElement("span");
-    el.className = "tag" + (j.active ? " active" : "") + (j.custom ? " custom" : "");
-    el.textContent = j.name;
-    el.onclick = ()=>{ j.active = !j.active; save(); renderJournals(); };
-    if(j.custom){
-      const x = document.createElement("span");
-      x.textContent = " ×";
-      x.onclick = ev=>{ ev.stopPropagation(); journals.splice(idx, 1); save(); renderJournals(); };
-      el.appendChild(x);
-    }
-    wrap.appendChild(el);
-  });
 }
 
-/* ---------- 启动 ---------- */
-renderJournals();
-setStatus("点「抓取」开始。关键词用于高亮标题命中的条目。");
+$("seg").addEventListener("click", e=>{
+  const b = e.target.closest("button");
+  if(!b) return;
+  prefs.days = +b.dataset.days;
+  savePrefs(); renderTop();
+  if(state.items.length) runFetch();
+});
+
+$("synSwitch").onclick = ()=>{ prefs.syn = !prefs.syn; savePrefs(); renderTop(); renderList(); };
+$("allSwitch").onclick = ()=>{ prefs.all = !prefs.all; savePrefs(); renderTop(); renderList(); };
+
+function refreshAll(){ renderTop(); renderList(); }
+
+function findItem(el){
+  const card = el.closest(".card");
+  if(!card) return null;
+  const key = card.dataset.key;
+  return state.items.find(x => x.key === key) || null;
+}
+
+$("list").addEventListener("click", async e=>{
+  const card = e.target.closest(".card");
+  if(!card) return;
+  const item = findItem(e.target);
+  if(!item) return;
+  const key = item.doi || item.key;
+
+  /* 展开 / 收起摘要 */
+  if(e.target.closest(".abs-toggle")){
+    const body = card.querySelector(".abs-body");
+    const btn = card.querySelector(".abs-toggle");
+    if(!body.hasAttribute("hidden")){
+      body.setAttribute("hidden", "");
+      btn.textContent = "点击载入摘要 ▾";
+      return;
+    }
+    if(item.abstract === undefined){
+      btn.textContent = "载入中…";
+      btn.disabled = true;
+      const abs = await loadAbstract(item);
+      body.textContent = abs || "该条目未提供摘要（出版商未公开）。";
+      btn.disabled = false;
+      card.querySelector(".kwchips").innerHTML = chipsFor(item)
+        .map(c => '<span class="kwchip">' + escapeHtml(c) + "</span>").join("");
+    }
+    body.removeAttribute("hidden");
+    btn.textContent = "收起摘要 ▴";
+    return;
+  }
+
+  if(e.target.closest(".act-fav")){
+    const btn = card.querySelector(".act-fav");
+    if(fav.has(key)){
+      fav.delete(key); btn.classList.remove("on"); btn.textContent = "☆ 收藏";
+      card.classList.remove("starred");
+    }else{
+      fav.add(key); btn.classList.add("on"); btn.textContent = "★ 已收藏";
+      card.classList.add("starred");
+    }
+    savePrefs();
+    return;
+  }
+
+  if(e.target.closest(".act-del")){
+    del.add(key); savePrefs();
+    card.remove();
+    state.items = state.items.filter(x => x !== item);
+    renderFoot();
+    return;
+  }
+
+  if(e.target.closest(".act-copy")){
+    const year = (item.date || "").slice(0, 4);
+    const text = (item.authors ? item.authors + " " : "") +
+      (year ? "(" + year + "). " : "") + item.title + ". " +
+      (item.journal ? item.journal + ". " : "") +
+      (item.doi ? "https://doi.org/" + item.doi : "");
+    try{
+      await navigator.clipboard.writeText(text.trim());
+      toast("已复制题录");
+    }catch(err){
+      toast("复制失败，可长按标题手动复制");
+    }
+    return;
+  }
+
+  if(e.target.closest(".act-share")){
+    const link = item.doi ? "https://doi.org/" + item.doi : "";
+    const text = item.title + (link ? "\n" + link : "");
+    if(navigator.share){
+      try{ await navigator.share({ title:item.title, text:text, url:link || undefined }); }catch(err){}
+    }else if(navigator.clipboard){
+      try{ await navigator.clipboard.writeText(text); toast("已复制，可粘贴转发"); }catch(err){ toast("当前环境不支持转发"); }
+    }else{
+      toast("当前环境不支持转发");
+    }
+  }
+});
+
+/* 启动 */
+renderTop();
+renderList();
 if("serviceWorker" in navigator){
   navigator.serviceWorker.register("sw.js").catch(()=>{});
 }
