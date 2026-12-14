@@ -106,7 +106,11 @@ input:focus{border-color:#c9c2b0;background:var(--card)}
 .status{font-size:13.5px;color:var(--muted);margin:14px 4px 0;line-height:1.6}
 .status:empty{display:none}
 .status .err{color:#b3382c}
-.tabs{display:flex;gap:8px;margin:12px 4px 0;flex-wrap:wrap}
+.tabs{display:flex;gap:8px;margin:0;flex-wrap:wrap}
+.tabsRow{display:flex;align-items:center;gap:10px;margin:12px 4px 0;flex-wrap:wrap}
+.minitoggle{border:1px dashed var(--line);background:transparent;color:#8a8f9c;border-radius:999px;
+  padding:7px 12px;font-size:12.5px;line-height:1;font-family:inherit;cursor:pointer;transition:.15s}
+.minitoggle.on{border-style:solid;border-color:var(--navy);background:var(--navy);color:#fff}
 .tabs:empty{display:none}
 .tab{border:1px solid var(--line);background:var(--card);color:#6f7381;border-radius:999px;padding:9px 16px;font-size:14.5px;line-height:1;font-family:inherit;cursor:pointer}
 .tab.on{background:var(--navy);border-color:var(--navy);color:#fff}
@@ -217,9 +221,12 @@ mark{background:var(--mark);color:inherit;padding:0 1px;border-radius:3px}
 
   <div class="status" id="status"></div>
 
-  <div class="tabs" id="tabs">
-    <button class="tab on" type="button" data-tab="all">全部文献</button>
-    <button class="tab" type="button" data-tab="fav">我的收藏</button>
+  <div class="tabsRow">
+    <div class="tabs" id="tabs">
+      <button class="tab on" type="button" data-tab="all">全部文献</button>
+      <button class="tab" type="button" data-tab="fav">我的收藏</button>
+    </div>
+    <button class="minitoggle" id="titleOnly" type="button" title="只在标题里出现过关键词的才显示">只看标题命中</button>
   </div>
 
   <div class="delrow" id="delRow" hidden>
@@ -356,6 +363,7 @@ function loadPrefs(){
     p.days = [7,14,30,90].indexOf(+p.days) >= 0 ? +p.days : 7;
     p.syn = p.syn !== false;
     p.all = !!p.all;
+    p.titleOnly = !!p.titleOnly;
     p.theme = THEME_BG[p.theme] ? p.theme : "cream";
     p.last = p.last && p.last.ts ? p.last : null;
     return p;
@@ -860,18 +868,28 @@ function visibleItems(){
   return state.items.filter(it => !del.has(favKey(it)));
 }
 
+/* 「只看标题命中」时被过滤掉的条数，给页脚和空状态用 */
+let hiddenByTitle = 0;
+
 function renderTabs(){
   [...$("tabs").children].forEach(b => {
     b.classList.toggle("on", (b.dataset.tab || "all") === state.tab);
   });
   $("delRow").hidden = !del.size;
   $("delCount").textContent = del.size;
+  $("titleOnly").classList.toggle("on", !!prefs.titleOnly);
 }
 
 function renderList(){
   const favTab = state.tab === "fav";
   const pool = favTab ? favList() : visibleItems();
-  const shown = favTab ? pool : pool.filter(isHit);
+  let shown = favTab ? pool : pool.filter(isHit);
+  hiddenByTitle = 0;
+  if(!favTab && prefs.titleOnly){
+    const kept = shown.filter(it => termsInTitle(it).length > 0);
+    hiddenByTitle = shown.length - kept.length;
+    shown = kept;
+  }
   state.hits = shown.length;
 
   if(shown.length){
@@ -881,6 +899,8 @@ function renderList(){
     $("list").innerHTML = '<div class="empty">' + (pending
       ? "旧版收藏只记录了 DOI，正在补全 " + pending + " 条…<br>也可以点右上角刷新一次"
       : "还没有收藏<br>在卡片上点「☆ 收藏」，条目就会留在这里，不会被新抓取冲掉") + "</div>";
+  }else if(hiddenByTitle){
+    $("list").innerHTML = '<div class="empty">有 ' + hiddenByTitle + " 篇只在摘要里提到关键词，已被「只看标题命中」滤掉<br>关掉这个开关就能看到它们</div>";
   }else if(state.items.length){
     $("list").innerHTML = '<div class="empty">没有命中的文献<br>共抓取 ' + pool.length + " 篇，可调整关键词、时间窗或期刊范围后重新抓取</div>";
   }else{
@@ -899,8 +919,9 @@ function renderFoot(){
   if(state.tab === "fav"){
     left = "收藏 <b>" + favCount() + "</b> 篇";
   }else if(state.items.length){
-    const absOnly = visibleItems().filter(it => it.hitByAbs).length;
-    left = "命中 <b>" + state.hits + "</b> 篇" + (absOnly ? "（仅摘要 " + absOnly + "）" : "") +
+    const absOnly = visibleItems().filter(it => it.hitByAbs && termsInTitle(it).length === 0).length;
+    left = "命中 <b>" + state.hits + "</b> 篇" +
+      (prefs.titleOnly && hiddenByTitle ? " · 已滤掉 <b>" + hiddenByTitle + "</b> 篇仅摘要" : (absOnly ? "（仅摘要 " + absOnly + "）" : "")) +
       " · 抓取 <b>" + fetched + "</b> 篇" +
       (stale ? " · 建议刷新" : "");
   }else if(prefs.last){
@@ -1185,6 +1206,7 @@ $("restoreBtn").onclick = ()=>{
 
 $("synSwitch").onclick = ()=>{ prefs.syn = !prefs.syn; savePrefs(); renderTop(); renderList(); };
 $("allSwitch").onclick = ()=>{ prefs.all = !prefs.all; savePrefs(); renderTop(); renderList(); };
+$("titleOnly").onclick = ()=>{ prefs.titleOnly = !prefs.titleOnly; savePrefs(); renderList(); };
 
 function refreshAll(){ renderTop(); renderList(); }
 
