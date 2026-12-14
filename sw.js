@@ -1,4 +1,4 @@
-const CACHE_NAME = "litRadar-v3";
+﻿const CACHE_NAME = "litRadar-v4";
 const assets = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", event=>{
@@ -41,3 +41,4 @@ self.addEventListener("fetch", event=>{
   // 图标等静态资源：缓存优先
   event.respondWith(caches.match(req).then(r=>r || fetch(req)));
 });
+
