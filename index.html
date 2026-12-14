@@ -1843,8 +1843,8 @@ $("selCopy").onclick = copySelected;
 $("selShare").onclick = shareSelected;
 
 /* 多选模式下点卡片本体就勾选；长按 0.55 秒直接进入多选并选中这条 */
-let pressTimer = null, pressStart = null;
 $("list").addEventListener("click", e => {
+  if(swallowClick){ swallowClick = false; return; }
   if(!state.select) return;
   const card = e.target.closest(".card");
   if(!card) return;
@@ -1852,26 +1852,46 @@ $("list").addEventListener("click", e => {
   if(e.target.closest(".actions, .abs-toggle, .abs-body, .tagrow, .tagadd, a")) return;
   togglePick(card.dataset.key);
 });
-$("list").addEventListener("pointerdown", e => {
-  const card = e.target.closest(".card");
-  if(!card || state.select) return;
-  pressStart = { x: e.clientX, y: e.clientY, key: card.dataset.key };
+/* 长按：touchstart 计时（pointercancel 会被浏览器的长按手势打断，不可靠）；
+   同时吃下 contextmenu，安卓/WKWebView 的长按菜单都能接住 */
+let pressTimer = null, pressStart = null, swallowClick = false;
+function armPress(x, y, key){
+  pressStart = { x, y, key };
   clearTimeout(pressTimer);
   pressTimer = setTimeout(()=>{
     if(!pressStart) return;
-    enterSelect(true);
-    togglePick(pressStart.key);
+    const k = pressStart.key;
     pressStart = null;
+    enterSelect(true);
+    togglePick(k);
+    /* 长按结束浏览器还会补一个 click，吃掉它，否则刚选上的又被取消 */
+    swallowClick = true;
+    setTimeout(()=>{ swallowClick = false; }, 900);
   }, 550);
-});
-["pointerup", "pointercancel", "pointermove"].forEach(t =>
-  $("list").addEventListener(t, e => {
-    if(!pressStart) return;
-    if(t === "pointermove" && Math.hypot(e.clientX - pressStart.x, e.clientY - pressStart.y) < 10) return;
+}
+$("list").addEventListener("touchstart", e => {
+  const card = e.target.closest(".card");
+  if(!card || state.select) return;
+  const t = e.touches[0];
+  if(t) armPress(t.clientX, t.clientY, card.dataset.key);
+}, { passive: true });
+$("list").addEventListener("touchmove", e => {
+  if(!pressStart) return;
+  const t = e.touches[0];
+  if(t && Math.hypot(t.clientX - pressStart.x, t.clientY - pressStart.y) > 10){
     clearTimeout(pressTimer);
     pressStart = null;
-  }, { passive: true })
+  }
+}, { passive: true });
+["touchend", "touchcancel"].forEach(t =>
+  $("list").addEventListener(t, ()=>{ clearTimeout(pressTimer); pressStart = null; }, { passive: true })
 );
+$("list").addEventListener("contextmenu", e => {
+  const card = e.target.closest(".card");
+  if(!card) return;
+  e.preventDefault();
+  if(!state.select){ enterSelect(true); togglePick(card.dataset.key); }
+});
 document.addEventListener("keydown", e => {
   if(e.key === "Escape" && state.select && document.activeElement !== $("q")) enterSelect(false);
 });
