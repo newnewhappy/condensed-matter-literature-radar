@@ -163,6 +163,39 @@ mark{background:var(--mark);color:inherit;padding:0 1px;border-radius:3px}
 .foot .restore{color:var(--amber-ink);text-decoration:underline;cursor:pointer;background:none;border:0;font-size:14px;padding:0;font-family:inherit}
 .toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#1f2536;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;transition:opacity .22s;pointer-events:none;z-index:9;max-width:86vw;text-align:center}
 .toast.show{opacity:.94}
+
+/* 搜索 + 筛选 */
+.searchRow{position:relative;margin:12px 4px 0}
+.searchInput{width:100%;box-sizing:border-box;border:1px solid var(--line);background:var(--soft);color:var(--ink);
+  border-radius:12px;padding:12px 40px 12px 14px;font-size:15px;font-family:inherit;min-height:44px;-webkit-appearance:none;appearance:none}
+.searchInput::placeholder{color:var(--light)}
+.searchInput:focus{outline:none;border-color:var(--navy-2);background:var(--card)}
+.qclear{position:absolute;right:4px;top:50%;transform:translateY(-50%);border:0;background:none;color:var(--muted);
+  font-size:20px;line-height:1;padding:8px;min-width:40px;min-height:40px;cursor:pointer;font-family:inherit}
+.qclear[hidden]{display:none}
+
+/* 卡片上的状态 */
+.card.read .card-title{color:var(--muted)}
+.card.read .badge{background:var(--muted)}
+.chip-new{background:var(--amber-bg);border:1px solid var(--amber-line);color:var(--amber-ink);border-radius:7px;
+  padding:4px 8px;font-size:12px;line-height:1.15;font-weight:600}
+.chip-pre{background:var(--soft);border:1px dashed var(--card-line);color:var(--muted);border-radius:7px;
+  padding:4px 8px;font-size:12px;line-height:1.15}
+.card.read .chip-new{opacity:.6}
+
+/* 标签 */
+.tagbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 4px 0}
+.tagbar:empty{display:none}
+.tagchip{border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:999px;padding:7px 12px;
+  font-size:13px;line-height:1.1;font-family:inherit;min-height:34px;cursor:pointer}
+.tagchip.on{background:var(--navy);border-color:var(--navy);color:#fff}
+.tagrow{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.tagrow .tag{background:var(--soft);border:1px solid var(--card-line);color:var(--ink-2);border-radius:999px;
+  padding:5px 10px;font-size:12.5px;line-height:1.1}
+.tagadd{border:1px dashed var(--line);background:none;color:var(--muted);border-radius:999px;padding:7px 11px;
+  font-size:12.5px;min-height:36px;cursor:pointer;font-family:inherit}
+.taginput{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:8px 12px;
+  font-size:13px;font-family:inherit;min-height:36px;width:130px}
 @media (max-width:480px){
   body{padding:14px 12px 26px}
   h1{font-size:20px}
@@ -250,16 +283,27 @@ mark{background:var(--mark);color:inherit;padding:0 1px;border-radius:3px}
     </div>
   </div>
 
+  <div class="searchRow">
+    <input class="searchInput" id="q" type="search" placeholder="搜标题 / 作者 / 期刊 / 摘要" autocomplete="off" aria-label="搜索">
+    <button class="qclear" id="qClear" type="button" hidden aria-label="清空搜索">×</button>
+  </div>
+
   <div class="optRow">
+    <button class="minitoggle" id="unreadOnly" type="button" title="只显示还没读过的条目">只看未读</button>
+    <button class="minitoggle" id="markAllBtn" type="button" hidden>全部标为已读</button>
+    <button class="minitoggle" id="newOnly" type="button" title="只显示这次抓取才出现的条目">本次新增</button>
     <button class="minitoggle" id="titleOnly" type="button" title="只在标题里出现过关键词的才显示">只看标题命中</button>
     <button class="minitoggle" id="sortBtn" type="button" title="切换排序方式">排序 · 日期</button>
     <button class="minitoggle" id="exportBtn" type="button" title="把当前列表导出为 BibTeX（复制到剪贴板）">导出 BibTeX</button>
+    <button class="minitoggle" id="readListBtn" type="button" title="把读过的条目复制成清单">已读清单</button>
   </div>
 
   <div class="delrow" id="delRow" hidden>
     <span>已删除 <b id="delCount">0</b> 条不相关条目</span>
     <button class="ghost sm" id="restoreBtn" type="button">恢复</button>
   </div>
+
+  <div class="tagbar" id="tagBar"></div>
 
   <div class="list" id="list"></div>
   <div id="moreRow">
@@ -279,7 +323,10 @@ mark{background:var(--mark);color:inherit;padding:0 1px;border-radius:3px}
 "use strict";
 
 /* ============ 常量 ============ */
-const K = { prefs:"litRadar2.prefs", fav:"litRadarFav", del:"litRadarDel", cache:"litRadarCache", scroll:"litRadarScroll" };
+const K = {
+  prefs:"litRadar2.prefs", fav:"litRadarFav", del:"litRadarDel", cache:"litRadarCache",
+  scroll:"litRadarScroll", read:"litRadarRead", seen:"litRadarSeen"
+};
 
 /* 背景配色：卡片永远纯白，这里只换页面底色 */
 const THEMES = [
@@ -435,6 +482,9 @@ function snapshot(it){
     authors: it.authors || "", journal: it.journal || "", date: it.date || "", src: it.src || ""
   };
   if(it.abstract !== undefined) snap.abstract = it.abstract;
+  /* 标签挂在收藏记录上，重新收藏/换天回填时不能把标签冲掉 */
+  const prev = fav[favKey(it)];
+  if(prev && Array.isArray(prev.tags) && prev.tags.length) snap.tags = prev.tags.slice();
   return snap;
 }
 
@@ -451,7 +501,113 @@ function loadFav(){
 let fav = loadFav();
 const del = new Set(JSON.parse(localStorage.getItem(K.del) || "[]"));
 
-const state = { items:[], crTotal:0, crLoaded:0, arxivCount:0, fetching:false, hits:0, tab:"all" };
+/* 已读：key → 时间戳。只是「看过没」，不需要同步，所以放本地就够 */
+function loadMap(name){
+  let v = null;
+  try{ v = JSON.parse(localStorage.getItem(name) || "null"); }catch(e){}
+  return (v && typeof v === "object" && !Array.isArray(v)) ? v : {};
+}
+function pruneMap(m, max){
+  const keys = Object.keys(m);
+  if(keys.length <= max) return m;
+  keys.sort((a, b) => (m[b] || 0) - (m[a] || 0));
+  const out = {};
+  keys.slice(0, max).forEach(k => { out[k] = m[k]; });
+  return out;
+}
+
+let read = loadMap(K.read);
+/* seen：上次抓取时见过的 key 集合，用来标「本次新增」 */
+let seenMap = loadMap(K.seen);
+let freshKeys = new Set();
+
+let readTimer = null;
+function saveRead(){
+  clearTimeout(readTimer);
+  readTimer = setTimeout(()=>{
+    read = pruneMap(read, 4000);
+    try{ localStorage.setItem(K.read, JSON.stringify(read)); }catch(e){}
+  }, 400);
+}
+let seenTimer = null;
+function saveSeen(){
+  clearTimeout(seenTimer);
+  seenTimer = setTimeout(()=>{
+    seenMap = pruneMap(seenMap, 8000);
+    try{ localStorage.setItem(K.seen, JSON.stringify(seenMap)); }catch(e){}
+  }, 400);
+}
+
+function isRead(it){
+  if(!it) return false;
+  return !!read[favKey(it)] || !!read[it.key];
+}
+function markRead(it){
+  if(!it) return false;
+  const k = favKey(it), now = Date.now();
+  let dirty = false;
+  if(!read[k]){ read[k] = now; dirty = true; }
+  if(!read[it.key]){ read[it.key] = now; dirty = true; }
+  if(dirty){
+    saveRead();
+    markReadVisual(it);
+    renderFoot();
+  }
+  return dirty;
+}
+function isFresh(it){
+  return freshKeys.has(it.key) || freshKeys.has(favKey(it));
+}
+/* 只把对应卡片涂灰，不重建列表（重建会丢滚动位置和已展开的摘要） */
+function markReadVisual(it){
+  if(!it) return;
+  const key = it.key, dkey = favKey(it);
+  const cards = document.querySelectorAll("#list .card");
+  for(const c of cards){
+    if(c.dataset.key === key || c.dataset.key === dkey) c.classList.add("read");
+  }
+}
+function markAllRead(){
+  const now = Date.now();
+  let n = 0;
+  state.items.forEach(it=>{
+    const k = favKey(it);
+    if(!read[k]){ read[k] = now; n++; }
+    if(!read[it.key]) read[it.key] = now;
+  });
+  favList().forEach(it=>{
+    const k = favKey(it);
+    if(!read[k]){ read[k] = now; n++; }
+  });
+  saveRead();
+  renderList();
+  toast(n ? "已把 " + n + " 条标为已读" : "没有未读的了");
+}
+
+/* 收藏的标签：跟着收藏记录走，随收藏一起存 */
+function itemTags(it){
+  const f = fav[favKey(it)];
+  return (f && Array.isArray(f.tags)) ? f.tags : [];
+}
+function allTags(){
+  const out = [];
+  favList().forEach(f=>{
+    (f.tags || []).forEach(t=>{ if(out.indexOf(t) < 0) out.push(t); });
+  });
+  return out.sort((a, b) => a.localeCompare(b, "zh"));
+}
+function setTags(it, tags){
+  const k = favKey(it);
+  if(!fav[k]) return;
+  fav[k].tags = tags;
+  savePrefs();
+  renderList();
+}
+
+const state = {
+  items:[], crTotal:0, crLoaded:0, arxivCount:0, fetching:false, hits:0, tab:"all",
+  q:"", unread:false, newOnly:false, tag:"", source:""
+};
 
 function favKey(it){ return it.doi || it.key; }
 function isFav(key){ return !!fav[key]; }
@@ -487,7 +643,13 @@ function decodeEntities(s){
 /* Crossref 标题常含 JATS / MathML 标签 */
 function tidy(s){
   if(!s) return "";
-  return decodeEntities(String(s).replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+  return decodeEntities(String(s).replace(/<[^>]*>/g, " "))
+    /* arXiv 的 LaTeX：{\em Ab Initio}、K$_3$Fe$_2$Se$_4$ */
+    .replace(/\{\\[a-zA-Z]+\s+/g, " ")
+    .replace(/\\[a-zA-Z]+\s*/g, " ")
+    .replace(/[$^{}]/g, "")
+    .replace(/_(\d)/g, "$1")
+    .replace(/\s+/g, " ").trim();
 }
 
 function escapeHtml(s){
@@ -641,7 +803,17 @@ function buildArxivUrl(days){
 function toCrossrefItem(it){
   if(!it) return null;
   const doi = String(it.DOI || "").toLowerCase();
-  const parts = (it.published && it.published["date-parts"] && it.published["date-parts"][0]) || [];
+  /* 优先用「在线发表日期」：期刊的 published 常是未来那一期的期号日期，
+     直接用会把 2027-01 这种还没到的月份排到最前面。 */
+  const rawDate = [it["published-online"], it.published, it.issued, it.created]
+    .map(d => d && d["date-parts"] && d["date-parts"][0])
+    .find(p => p && p.length && p[0]);
+  let parts = rawDate || [];
+  /* 期号日期可能在未来（Elsevier 常见），这种退回入库时间 */
+  const ym = parts.length ? String(parts[0]) + "-" + pad2(parts[1] || 1) : "";
+  if(ym && ym > new Date().toISOString().slice(0, 7) && it.created && it.created["date-parts"] && it.created["date-parts"][0]){
+    parts = it.created["date-parts"][0];
+  }
   return {
     key: doi || ("cr-" + Math.random().toString(36).slice(2)),
     doi: doi,
@@ -755,13 +927,60 @@ function selectedCount(){
   return prefs.sel.length + prefs.custom.filter(c => c.on !== false).length;
 }
 
+/* 跨源去重：DOI 相同直接合并；没有 DOI 时用归一化标题（≥24 字符）+ 第一作者姓比对，
+   把 arXiv 预印本和正式发表版并成一条，省得同一篇文章看两遍 */
+function normTitle(t){
+  return String(t || "").toLowerCase()
+    .replace(/<[^>]*>/g, " ")
+    .replace(/[^0-9a-z\u4e00-\u9fff]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 90);
+}
+function firstSurname(it){
+  const a = String(it.authors || "").split(/[,;、]/)[0] || "";
+  return a.trim().toLowerCase();
+}
+function isPreprint(it){
+  return /arxiv/i.test(it.journal || "") || it.src === "openalex";
+}
+function mergeItems(a, b){
+  if(!a.doi && b.doi) a.doi = b.doi;
+  if(!a.abstract && b.abstract) a.abstract = b.abstract;
+  else if(a.abstract === undefined && b.abstract !== undefined) a.abstract = b.abstract;
+  if(!a.authors && b.authors) a.authors = b.authors;
+  if(b.date && (!a.date || String(b.date) > String(a.date))) a.date = b.date;
+  if(isPreprint(a) && !isPreprint(b)){
+    a.key = b.key;
+    a.doi = a.doi || b.doi;
+    a.src = b.src;
+    a.journal = b.journal || a.journal;
+    a.preprint = "arXiv";
+  }else if(isPreprint(b) && !a.preprint){
+    a.preprint = "arXiv";
+  }
+  return a;
+}
 function dedupe(items){
-  const seen = new Set();
-  return items.filter(it=>{
+  const byKey = new Map(), byTitle = new Map(), out = [];
+  items.forEach(it=>{
+    if(!it) return;
     const k = it.doi || it.key;
-    if(seen.has(k)) return false;
-    seen.add(k); return true;
+    const nt = normTitle(it.title);
+    const tk = nt.length >= 24 ? nt + "|" + firstSurname(it) : "";
+    const cand = byKey.get(k) || (tk ? byTitle.get(tk) : null);
+    if(cand){
+      mergeItems(cand, it);
+      const nk = cand.doi || cand.key;
+      byKey.set(nk, cand);
+      if(it.doi) byKey.set(it.doi, cand);
+      return;
+    }
+    out.push(it);
+    byKey.set(k, it);
+    if(tk) byTitle.set(tk, it);
   });
+  return out;
 }
 
 function sortByDate(items){
@@ -894,6 +1113,8 @@ function cardHtml(item){
   const key = favKey(item);
   const chips = item.chips || chipsFor(item);
   const starred = isFav(key);
+  const wasRead = isRead(item);
+  const isNew = isFresh(item);
   const loaded = item.abstract !== undefined;
   const open = expanded.has(key);
   const none = loaded && !item.abstract;
@@ -901,16 +1122,28 @@ function cardHtml(item){
   const absLabel = open ? (none ? "无公开摘要 ▴" : "收起摘要 ▴")
     : (loaded ? "点击展开摘要 ▾" : "点击载入摘要 ▾");
   const absChip = item.hitByAbs ? '<span class="kwchip abs" title="标题里没有这个词，只在摘要中出现">摘要中提及</span>' : "";
-  return '<article class="card' + (starred ? " starred" : "") + '" data-key="' + escapeHtml(item.key) + '">' +
+  const newChip = isNew ? '<span class="chip-new">新</span>' : "";
+  const preChip = item.preprint ? '<span class="chip-pre" title="正式版已合并，预印本不再单独显示">arXiv 预印本</span>' : "";
+  const tags = itemTags(item);
+  const tagRow = (starred || tags.length)
+    ? '<div class="tagrow">' +
+        tags.map(t => '<span class="tag">' + escapeHtml(t) + "</span>").join("") +
+        '<button class="tagadd" type="button" data-act="tagadd">＋ 标签</button>' +
+      "</div>"
+    : "";
+  return '<article class="card' + (starred ? " starred" : "") + (wasRead ? " read" : "") + '" data-key="' + escapeHtml(item.key) + '">' +
       '<div class="card-head">' +
         '<span class="badge">' + escapeHtml(journalShort(item.journal)) + "</span>" +
         '<span class="date">' + escapeHtml(item.date) + "</span>" +
+        newChip +
         '<span class="kwchips">' + chips.map(c => '<span class="kwchip">' + escapeHtml(c) + "</span>").join("") + absChip + "</span>" +
       "</div>" +
       '<h2 class="card-title">' + highlightTitle(item.title) + "</h2>" +
       (item.authors ? '<div class="authors">' + escapeHtml(item.authors) + "</div>" : "") +
+      (preChip ? '<div class="tagrow">' + preChip + "</div>" : "") +
       '<button class="abs-toggle" type="button">' + absLabel + "</button>" +
       '<div class="abs-body"' + (open ? "" : " hidden") + ">" + (open ? (none ? escapeHtml(absText) : highlightAbs(absText)) : "") + "</div>" +
+      tagRow +
       '<div class="actions">' +
         '<a class="btn" href="' + (item.doi ? "https://doi.org/" + item.doi : "#") + '" target="_blank" rel="noopener">原文 ↗</a>' +
         '<button class="btn act-copy" type="button">复制题录</button>' +
@@ -934,9 +1167,38 @@ function renderTabs(){
   });
   $("delRow").hidden = !del.size;
   $("delCount").textContent = del.size;
+  $("unreadOnly").classList.toggle("on", !!state.unread);
+  $("newOnly").classList.toggle("on", !!state.newOnly);
+  $("markAllBtn").hidden = !state.unread;
   $("titleOnly").classList.toggle("on", !!prefs.titleOnly);
   $("sortBtn").textContent = "排序 · " + (prefs.sort === "journal" ? "期刊" : "日期");
   $("sortBtn").classList.toggle("on", prefs.sort === "journal");
+}
+
+/* 关键词搜索：在已经抓到的这批结果里即时过滤，不联网 */
+function searchHay(it){
+  return [it.title, it.authors, it.journal, it.date, it.doi, itemTags(it).join(" "), it.abstract || ""]
+    .join(" ").toLowerCase();
+}
+function matchesQuery(it, q){
+  if(!q) return true;
+  const hay = searchHay(it);
+  return q.toLowerCase().split(/\s+/).filter(Boolean).every(t => hay.indexOf(t) >= 0);
+}
+
+function renderTagBar(){
+  const bar = $("tagBar");
+  const tags = state.tab === "fav" ? allTags() : [];
+  if(!tags.length){ bar.innerHTML = ""; return; }
+  bar.innerHTML = tags.map(t =>
+    '<button class="tagchip' + (state.tag === t ? " on" : "") + '" type="button" data-tag="' + escapeHtml(t) + '">' +
+    escapeHtml(t) + "</button>").join("");
+  [...bar.children].forEach(b=>{
+    b.onclick = ()=>{
+      state.tag = state.tag === b.dataset.tag ? "" : b.dataset.tag;
+      renderList();
+    };
+  });
 }
 
 function renderList(){
@@ -949,6 +1211,10 @@ function renderList(){
     hiddenByTitle = shown.length - kept.length;
     shown = kept;
   }
+  if(state.tag) shown = shown.filter(it => itemTags(it).indexOf(state.tag) >= 0);
+  if(state.unread) shown = shown.filter(it => !isRead(it));
+  if(state.newOnly) shown = shown.filter(isFresh);
+  if(state.q) shown = shown.filter(it => matchesQuery(it, state.q));
   shown = sortItems(shown);
   state.view = shown;
   state.hits = shown.length;
@@ -959,7 +1225,13 @@ function renderList(){
     const pending = Object.keys(fav).filter(k => fav[k].legacy).length;
     $("list").innerHTML = '<div class="empty">' + (pending
       ? "旧版收藏只记录了 DOI，正在补全 " + pending + " 条…<br>也可以点右上角刷新一次"
-      : "还没有收藏<br>在卡片上点「☆ 收藏」，条目就会留在这里，不会被新抓取冲掉") + "</div>";
+      : (state.tag ? "这个标签下还没有条目" : "还没有收藏<br>在卡片上点「☆ 收藏」，条目就会留在这里，不会被新抓取冲掉")) + "</div>";
+  }else if(state.q){
+    $("list").innerHTML = '<div class="empty">没有匹配「' + escapeHtml(state.q) + "」的条目<br>换个词试试，或者点搜索框右边的 ×</div>";
+  }else if(state.newOnly){
+    $("list").innerHTML = '<div class="empty">这次抓取没有新增条目<br>关掉「本次新增」看全部</div>';
+  }else if(state.unread){
+    $("list").innerHTML = '<div class="empty">都读完了 🎉<br>关掉「只看未读」可以回看已读的条目</div>';
   }else if(hiddenByTitle){
     $("list").innerHTML = '<div class="empty">有 ' + hiddenByTitle + " 篇只在摘要里提到关键词，已被「只看标题命中」滤掉<br>关掉这个开关就能看到它们</div>";
   }else if(state.items.length){
@@ -979,6 +1251,7 @@ function renderList(){
     endNote.hidden = true;
   }
   renderTabs();
+  renderTagBar();
   renderFoot();
 }
 
@@ -990,9 +1263,13 @@ function renderFoot(){
     left = "收藏 <b>" + favCount() + "</b> 篇";
   }else if(state.items.length){
     const absOnly = visibleItems().filter(it => it.hitByAbs && termsInTitle(it).length === 0).length;
+    const unreadN = visibleItems().filter(it => !isRead(it)).length;
+    const freshN = visibleItems().filter(isFresh).length;
     left = "命中 <b>" + state.hits + "</b> 篇" +
       (prefs.titleOnly && hiddenByTitle ? " · 已滤掉 <b>" + hiddenByTitle + "</b> 篇仅摘要" : (absOnly ? "（仅摘要 " + absOnly + "）" : "")) +
       " · 抓取 <b>" + fetched + "</b> 篇" +
+      (unreadN ? " · 未读 <b>" + unreadN + "</b>" : "") +
+      (freshN ? " · 新增 <b>" + freshN + "</b>" : "") +
       (stale ? " · 建议刷新" : "");
   }else if(prefs.last){
     left = "上次抓取 <b>" + prefs.last.fetched + "</b> 篇 · 建议刷新";
@@ -1134,6 +1411,18 @@ async function runFetch(){
   }
 
   state.items = sortByDate(dedupe(state.items));
+
+  /* 「本次新增」= 这次才第一次见到的条目。第一次使用时不算，免得满屏都标「新」 */
+  const hadSeen = Object.keys(seenMap).length > 0;
+  freshKeys = new Set();
+  state.items.forEach(it=>{
+    const k = favKey(it);
+    if(hadSeen && !seenMap[k] && !seenMap[it.key]) freshKeys.add(it.key);
+  });
+  const seenNow = Date.now();
+  state.items.forEach(it=>{ seenMap[favKey(it)] = seenNow; seenMap[it.key] = seenNow; });
+  saveSeen();
+  state.source = "live";
 
   /* 摘要补齐：这一步决定了「命中」是不是只看标题 */
   if(state.items.length){
@@ -1292,6 +1581,7 @@ $("tabs").addEventListener("click", e=>{
   const b = e.target.closest("button");
   if(!b) return;
   state.tab = b.dataset.tab || "all";
+  if(state.tab === "all") state.tag = "";
   renderList();
   saveCache();
 });
@@ -1306,6 +1596,23 @@ $("allSwitch").onclick = ()=>{ prefs.all = !prefs.all; savePrefs(); renderTop();
 $("titleOnly").onclick = ()=>{ prefs.titleOnly = !prefs.titleOnly; savePrefs(); renderList(); };
 $("sortBtn").onclick = ()=>{ prefs.sort = prefs.sort === "journal" ? "date" : "journal"; savePrefs(); renderList(); };
 $("exportBtn").onclick = doExport;
+$("readListBtn").onclick = exportReadList;
+$("unreadOnly").onclick = ()=>{ state.unread = !state.unread; renderList(); };
+$("newOnly").onclick = ()=>{ state.newOnly = !state.newOnly; renderList(); };
+$("markAllBtn").onclick = markAllRead;
+
+/* 搜索：只在这批结果里过滤，不发请求 */
+let qTimer = null;
+$("q").addEventListener("input", ()=>{
+  const v = $("q").value.trim();
+  $("qClear").hidden = !v;
+  clearTimeout(qTimer);
+  qTimer = setTimeout(()=>{ state.q = v; renderList(); }, 160);
+});
+$("q").addEventListener("keydown", e=>{
+  if(e.key === "Escape"){ $("q").value = ""; state.q = ""; $("qClear").hidden = true; renderList(); }
+});
+$("qClear").onclick = ()=>{ $("q").value = ""; state.q = ""; $("qClear").hidden = true; renderList(); $("q").focus(); };
 
 /* ============ 导出 BibTeX ============ */
 function bibText(s){
@@ -1340,9 +1647,11 @@ function toBibTeX(items){
     if(it.journal) out.push((type === "misc" ? "  howpublished = {" : "  journal = {") + bibText(it.journal) + "},");
     const y = (it.date || "").slice(0, 4);
     if(y) out.push("  year = {" + y + "},");
-    if(it.date) out.push("  date = {" + it.date + "},");
-    if(it.doi) out.push("  doi = {" + it.doi + "},");
-    const arx = String(it.doi || "").match(/^10\.48550\/arxiv\.(.+)$/i);
+  if(it.date) out.push("  date = {" + it.date + "},");
+  if(it.doi) out.push("  doi = {" + it.doi + "},");
+  const tags = itemTags(it);
+  if(tags.length) out.push("  keywords = {" + bibText(tags.join(", ")) + "},");
+  const arx = String(it.doi || "").match(/^10\.48550\/arxiv\.(.+)$/i);
     if(arx) out.push("  eprint = {" + arx[1] + "},", "  archivePrefix = {arXiv},");
     out.push("}");
     return out.join("\n");
@@ -1375,6 +1684,73 @@ async function doExport(){
   toast(ok ? "已复制 " + items.length + " 条 BibTeX，粘进 Zotero / EndNote 即可" : "复制失败，请换用系统浏览器再试");
 }
 
+/* 「已读清单」：把看过的条目复制成 Markdown，方便写周报 / 汇报 */
+async function exportReadList(){
+  const seen = new Set();
+  const rows = [];
+  const push = (it, tag)=>{
+    const k = favKey(it);
+    if(seen.has(k) || !isRead(it)) return;
+    seen.add(k);
+    const link = it.doi ? "https://doi.org/" + it.doi : "";
+    rows.push("- " + (it.date ? it.date + " · " : "") + (it.journal ? it.journal + " · " : "") +
+      it.title + (link ? " — " + link : "") +
+      (tag === "fav" ? " 〔收藏〕" : ""));
+  };
+  visibleItems().forEach(it => push(it, "list"));
+  favList().forEach(it => push(it, "fav"));
+  if(!rows.length){ toast("还没有读过的条目：展开摘要、复制题录或收藏都会记为已读"); return; }
+  const ok = await copyLong(rows.join("\n"));
+  toast(ok ? "已复制 " + rows.length + " 条已读清单（Markdown）" : "复制失败，请换用系统浏览器再试");
+}
+
+/* ============ 每日数据（GitHub Actions 生成） ============ */
+const PUBLISHED = "data/latest.json";
+const PUBLISHED_TS = "litRadarPublishedTs";
+
+async function loadPublishedData(){
+  if(state.fetching) return false;
+  if(navigator.onLine === false) return false;
+  /* 刚手动抓过就不覆盖 */
+  if(state.source === "live" && prefs.last && Date.now() - prefs.last.ts < 6 * 3600 * 1000) return false;
+  try{
+    const r = await fetch(PUBLISHED + "?v=" + Date.now(), { cache:"no-store" });
+    if(!r.ok) return false;
+    const d = await r.json();
+    if(!d || !Array.isArray(d.items) || !d.items.length) return false;
+    const gen = d.generatedAt ? Date.parse(d.generatedAt) : 0;
+    const haveTs = +localStorage.getItem(PUBLISHED_TS) || 0;
+    if(gen && gen <= haveTs && state.items.length) return false;
+
+    const items = d.items.map(it=>{
+      const copy = Object.assign({}, it);
+      copy.chips = chipsFor(copy);
+      copy.hitByAbs = copy.chips.length > 0 && termsInTitle(copy).length === 0;
+      return copy;
+    });
+    state.items = sortByDate(dedupe(items));
+    state.crLoaded = state.crTotal = state.items.length;
+    state.arxivCount = state.items.filter(it => it.src === "openalex").length;
+    state.absCount = state.items.filter(it => it.abstract).length;
+    state.source = "published";
+
+    const hadSeen = Object.keys(seenMap).length > 0;
+    freshKeys = new Set();
+    state.items.forEach(it=>{ if(hadSeen && !seenMap[favKey(it)]) freshKeys.add(it.key); });
+    const now = Date.now();
+    state.items.forEach(it=>{ seenMap[favKey(it)] = now; });
+    saveSeen();
+
+    if(gen) try{ localStorage.setItem(PUBLISHED_TS, String(gen)); }catch(e){}
+    prefs.last = { ts: gen || now, fetched: state.items.length, total: d.total || state.items.length, arxiv: state.arxivCount };
+    savePrefs();
+    renderList();
+    saveCache();
+    setStatus("每日数据 " + fmtWhen(gen || now) + " · 共 <b>" + state.items.length + "</b> 条 · 想看实时结果点右上角 ⟳");
+    return true;
+  }catch(e){ return false; }
+}
+
 function refreshAll(){ renderTop(); renderList(); }
 
 function findItem(el){
@@ -1391,6 +1767,18 @@ $("list").addEventListener("click", async e=>{
   const item = findItem(e.target);
   if(!item) return;
   const key = item.doi || item.key;
+
+  /* 标签：点「＋ 标签」就地输入；点已有标签可移除 */
+  if(e.target.closest('[data-act="tagadd"]')){
+    openTagEditor(card, item);
+    return;
+  }
+  if(e.target.closest(".tagrow .tag")){
+    const t = e.target.textContent;
+    setTags(item, itemTags(item).filter(x => x !== t));
+    toast("已移除标签「" + t + "」");
+    return;
+  }
 
   /* 展开 / 收起摘要 */
   if(e.target.closest(".abs-toggle")){
@@ -1420,12 +1808,14 @@ $("list").addEventListener("click", async e=>{
       expanded.add(favKey(item));
       body.removeAttribute("hidden");
       btn.textContent = abs ? "收起摘要 ▴" : "无公开摘要 ▴";
+      if(markRead(item)) card.classList.add("read");
       return;
     }
     body.innerHTML = item.abstract ? highlightAbs(item.abstract) : escapeHtml(NO_ABS_HINT);
     expanded.add(favKey(item));
     body.removeAttribute("hidden");
     btn.textContent = item.abstract ? "收起摘要 ▴" : "无公开摘要 ▴";
+    if(markRead(item)) card.classList.add("read");
     return;
   }
 
@@ -1445,7 +1835,9 @@ $("list").addEventListener("click", async e=>{
       card.classList.add("starred");
       savePrefs();
       toast("已加入收藏");
+      if(markRead(item)) card.classList.add("read");
       if(state.tab === "fav") renderList();
+      else renderList();
     }
     return;
   }
@@ -1471,6 +1863,7 @@ $("list").addEventListener("click", async e=>{
     }catch(err){
       toast("复制失败，可长按标题手动复制");
     }
+    if(markRead(item)) card.classList.add("read");
     return;
   }
 
@@ -1484,8 +1877,39 @@ $("list").addEventListener("click", async e=>{
     }else{
       toast("当前环境不支持转发");
     }
+    if(markRead(item)) card.classList.add("read");
   }
 });
+
+/* 标签编辑：就地输入，回车即加；不弹窗，手机上更顺手 */
+function openTagEditor(card, item){
+  if(!isFav(favKey(item))){ toast("先点「☆ 收藏」，收藏后才能加标签"); return; }
+  const row = card.querySelector(".tagrow");
+  if(!row || row.querySelector(".taginput")) return;
+  const inp = document.createElement("input");
+  inp.className = "taginput";
+  inp.placeholder = "标签，如 skyrmion";
+  inp.maxLength = 16;
+  const ok = document.createElement("button");
+  ok.className = "tagadd"; ok.type = "button"; ok.textContent = "加";
+  row.appendChild(inp); row.appendChild(ok);
+  inp.focus();
+  const commit = ()=>{
+    const v = inp.value.trim().slice(0, 16);
+    if(!v){ renderList(); return; }
+    const tags = itemTags(item).slice();
+    if(tags.indexOf(v) < 0) tags.push(v);
+    setTags(item, tags);
+    markRead(item);
+    renderList();
+    toast("已加标签「" + v + "」");
+  };
+  ok.onclick = commit;
+  inp.addEventListener("keydown", ev=>{
+    if(ev.key === "Enter") commit();
+    if(ev.key === "Escape") renderList();
+  });
+}
 
 /* 旧版收藏只有 DOI：逐条向 Crossref 补题录，补完就能在「我的收藏」里正常显示 */
 async function backfillLegacyFavs(){
@@ -1542,6 +1966,7 @@ renderThemes();
 setupInstallHint();
 updateOnline();
 if(cacheRestored) restoreScroll();
+loadPublishedData();
 backfillLegacyFavs();
 if("serviceWorker" in navigator){
   navigator.serviceWorker.register("sw.js").catch(()=>{});
