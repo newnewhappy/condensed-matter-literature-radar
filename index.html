@@ -106,6 +106,16 @@ input:focus{border-color:#c9c2b0;background:var(--card)}
 .themes{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .syncRow{display:flex;gap:8px;flex-wrap:wrap}
 .syncHint{margin:8px 2px 0;font-size:12px;line-height:1.6;color:var(--muted)}
+.syncLine{display:flex;gap:8px;align-items:center;margin-top:8px}
+.syncInput{flex:1;min-width:0;box-sizing:border-box;border:1px solid var(--line);background:var(--soft);color:var(--ink);
+  border-radius:12px;padding:10px 12px;font-size:13.5px;font-family:inherit;min-height:40px}
+.syncInput::placeholder{color:var(--light)}
+.syncInput:focus{outline:none;border-color:var(--navy-2);background:var(--card)}
+.syncStatus{margin:8px 2px 0;font-size:12.5px;line-height:1.6;color:var(--muted)}
+.syncStatus.ok{color:var(--ink-2)}
+.syncStatus.err{color:var(--danger)}
+body[data-theme="night"] .syncInput{background:#1f2430;border-color:#2c3341;color:var(--ink)}
+body[data-theme="night"] .syncStatus.ok{color:#c8ccd8}
 .swatch{display:inline-flex;align-items:center;gap:7px;padding:9px 13px 9px 9px;border-radius:999px;border:1px solid var(--card-line);background:var(--soft);font-family:inherit;font-size:13.5px;color:var(--ink-2);min-height:40px;cursor:pointer;line-height:1}
 .swatch i{width:17px;height:17px;border-radius:50%;border:1px solid rgba(0,0,0,.09);position:relative;flex:none}
 .swatch i::after{content:"";position:absolute;inset:34%;background:#fff;border-radius:2px;box-shadow:0 0 0 1px rgba(0,0,0,.06)}
@@ -345,12 +355,21 @@ body[data-theme="night"] .qmeta b{color:#cfd8ee}
 
     <div class="hr"></div>
     <div class="label">跨设备同步</div>
+    <div class="syncLine">
+      <input class="syncInput" id="syncBase" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="同步服务地址（部署 Worker 后填一次）">
+    </div>
+    <div class="syncLine">
+      <input class="syncInput" id="syncCode" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="同步码，两台设备填同一个">
+      <button class="minitoggle" id="syncGen" type="button" title="生成一个随机同步码">生成</button>
+      <button class="minitoggle" id="syncNow" type="button" title="立刻和云端同步">同步</button>
+    </div>
+    <div class="syncStatus" id="syncStatus">未配置：填好服务地址和同步码后自动同步（只同步收藏 / 已读 / 删除）</div>
     <div class="syncRow">
       <button class="minitoggle" id="exportPack" type="button" title="把收藏、已读、偏好导出成一个文件">导出同步包</button>
       <button class="minitoggle" id="importPack" type="button" title="把另一台设备导出的同步包合并进来">导入同步包</button>
       <input id="packFile" type="file" accept=".json,application/json" hidden>
     </div>
-    <div class="syncHint" id="syncHint">手机和电脑各导一次、互导一次，收藏和已读就对齐了；自动同步要等下一步。</div>
+    <div class="syncHint" id="syncHint">同步码就是房间号兼钥匙，云端只存加密后的密文；偏好设置（关键词/期刊/配色）仍留在本机，需要带走时用「导出同步包」。</div>
   </section>
 
   <div class="status" id="status"></div>
@@ -445,7 +464,7 @@ body[data-theme="night"] .qmeta b{color:#cfd8ee}
 /* ============ 常量 ============ */
 const K = {
   prefs:"litRadar2.prefs", fav:"litRadarFav", del:"litRadarDel", cache:"litRadarCache",
-  scroll:"litRadarScroll", read:"litRadarRead", seen:"litRadarSeen"
+  scroll:"litRadarScroll", read:"litRadarRead", seen:"litRadarSeen", sync:"litRadarSyncState"
 };
 
 /* 背景配色：卡片永远纯白，这里只换页面底色 */
@@ -463,6 +482,8 @@ const PAGE_SIZE = 100;
 const ARXIV_LIMIT = 60;
 const DAY = 86400000;
 const STALE_MS = 12 * 3600 * 1000;
+/* 部署 Cloudflare Worker 后把地址填在这里（见 sync-worker/README.md），页面就不用每个人再填一次 */
+const SYNC_DEFAULT = "";
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const CATALOG = [
@@ -565,6 +586,8 @@ function loadPrefs(){
     p.sort = p.sort === "journal" ? "journal" : "date";
     p.theme = THEME_BG[p.theme] ? p.theme : "cream";
     p.last = p.last && p.last.ts ? p.last : null;
+    p.syncCode = typeof p.syncCode === "string" ? p.syncCode : "";
+    p.syncBase = typeof p.syncBase === "string" ? p.syncBase : "";
     return p;
   }
 
@@ -590,7 +613,7 @@ function loadPrefs(){
     });
   }
   if(!sel.size) DEFAULT_SEL.forEach(id => sel.add(id));
-  return { v:2, kws:["magnetism","spintronics"], sel:[...sel], custom, days:7, syn:true, all:false, titleOnly:false, sort:"date", theme:"cream", last:null };
+  return { v:2, kws:["magnetism","spintronics"], sel:[...sel], custom, days:7, syn:true, all:false, titleOnly:false, sort:"date", theme:"cream", last:null, syncCode:"", syncBase:"" };
 }
 
 let prefs = loadPrefs();
@@ -647,6 +670,7 @@ function saveRead(){
   readTimer = setTimeout(()=>{
     read = pruneMap(read, 4000);
     try{ localStorage.setItem(K.read, JSON.stringify(read)); }catch(e){}
+    scheduleSync();
   }, 400);
 }
 let seenTimer = null;
@@ -655,6 +679,7 @@ function saveSeen(){
   seenTimer = setTimeout(()=>{
     seenMap = pruneMap(seenMap, 8000);
     try{ localStorage.setItem(K.seen, JSON.stringify(seenMap)); }catch(e){}
+    scheduleSync();
   }, 400);
 }
 
@@ -746,6 +771,7 @@ function savePrefs(){
   localStorage.setItem(K.prefs, JSON.stringify(prefs));
   localStorage.setItem(K.fav, JSON.stringify(fav));
   localStorage.setItem(K.del, JSON.stringify([...del]));
+  scheduleSync();
 }
 
 /* ============ 工具 ============ */
@@ -2086,34 +2112,7 @@ function openPackSheet(p, fileName){
 function applyPack(withPrefs){
   const p = pendingPack;
   if(!p) return;
-  let addFav = 0, addDel = 0, addRead = 0;
-  /* 收藏：并集；同一条两边都有时，字段多的/时间新的胜出，标签取并集 */
-  Object.keys(p.fav || {}).forEach(k => {
-    const inc = p.fav[k];
-    if(!inc) return;
-    const cur = fav[k];
-    if(!cur){ fav[k] = inc; addFav++; return; }
-    const merged = Object.assign({}, cur, inc);
-    const tags = [...new Set([...(cur.tags || []), ...(inc.tags || [])])];
-    if(tags.length) merged.tags = tags;
-    if(cur.abstract && !inc.abstract) merged.abstract = cur.abstract;
-    fav[k] = merged;
-  });
-  /* 删除：并集，并且删除优先（被删的从收藏里拿掉） */
-  (p.del || []).forEach(k => {
-    if(!del.has(k)){ del.add(k); addDel++; }
-    if(fav[k]) delete fav[k];
-  });
-  /* 已读：单调并集，时间取较晚的 */
-  Object.keys(p.read || {}).forEach(k => {
-    const t = p.read[k] || Date.now();
-    if(!read[k]){ read[k] = t; addRead++; }
-    else if(t > read[k]) read[k] = t;
-  });
-  /* 已知（用于「本次新增」） */
-  const seen = seenMap;
-  Object.assign(seen, p.seen || {});
-  try{ localStorage.setItem(K.seen, JSON.stringify(seen)); }catch(e){}
+  const counts = mergePackData(p);
   if(withPrefs && p.prefs){
     prefs = Object.assign({}, prefs, p.prefs, { last: prefs.last || p.prefs.last || null });
     try{ localStorage.setItem(K.prefs, JSON.stringify(prefs)); }catch(e){}
@@ -2126,7 +2125,7 @@ function applyPack(withPrefs){
   document.body.dataset.theme = prefs.theme || "cream";
   $("packSheet").hidden = true;
   pendingPack = null;
-  toast("合并完成：收藏 +" + addFav + " · 删除 +" + addDel + " · 已读 +" + addRead);
+  toast("合并完成：收藏 +" + counts.addFav + " · 删除 +" + counts.addDel + " · 已读 +" + counts.addRead);
 }
 $("exportPack").onclick = exportPack;
 $("importPack").onclick = ()=> $("packFile").click();
@@ -2149,6 +2148,237 @@ $("sheetSelect").onclick = ()=>{
   area.focus(); area.setSelectionRange(0, area.value.length);
 };
 $("copySheet").addEventListener("click", e => { if(e.target === $("copySheet")) $("copySheet").hidden = true; });
+
+/* ============ 自动同步（P1：同步码 + Cloudflare Worker + 端到端加密） ============ */
+function mergePackData(p){
+  let addFav = 0, addDel = 0, addRead = 0;
+  /* 收藏：并集；同一条两边都有时，字段多的/时间新的胜出，标签取并集 */
+  Object.keys(p.fav || {}).forEach(k => {
+    const inc = p.fav[k];
+    if(!inc) return;
+    const cur = fav[k];
+    if(!cur){ fav[k] = JSON.parse(JSON.stringify(inc)); addFav++; return; }
+    const merged = Object.assign({}, cur, inc);
+    const tags = [...new Set([...(cur.tags || []), ...(inc.tags || [])])];
+    if(tags.length) merged.tags = tags;
+    if(cur.abstract && !inc.abstract) merged.abstract = cur.abstract;
+    fav[k] = merged;
+  });
+  /* 删除：并集，并且删除优先（被删的从收藏里拿掉） */
+  (p.del || []).forEach(k => {
+    if(!del.has(k)){ del.add(k); addDel++; }
+    if(fav[k]) delete fav[k];
+  });
+  /* 已读：单调并集，时间取较晚的 */
+  Object.keys(p.read || {}).forEach(k => {
+    const t = p.read[k] || Date.now();
+    if(!read[k]){ read[k] = t; addRead++; }
+    else if(t > read[k]) read[k] = t;
+  });
+  /* 已知（用于「本次新增」） */
+  Object.assign(seenMap, p.seen || {});
+  try{ localStorage.setItem(K.seen, JSON.stringify(seenMap)); }catch(e){}
+  if(addFav || addDel || addRead){
+    savePrefs();
+    try{ localStorage.setItem(K.read, JSON.stringify(read)); }catch(e){}
+    renderTop();
+    renderList();
+  }
+  return { addFav, addDel, addRead };
+}
+
+function syncCodeNorm(s){ return String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); }
+function syncBaseUrl(){ return String(prefs.syncBase || SYNC_DEFAULT || "").trim().replace(/\/+$/, ""); }
+function genSyncCode(){
+  const A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const b = crypto.getRandomValues(new Uint8Array(20));
+  let s = "";
+  for(let i = 0; i < 20; i++) s += A[b[i] % A.length];
+  return s.replace(/(.{4})(?=.)/g, "$1-");
+}
+const _syncKeys = {};
+async function _syncKey(code){
+  if(_syncKeys[code]) return _syncKeys[code];
+  const enc = new TextEncoder();
+  const km = await crypto.subtle.importKey("raw", enc.encode("litRadar-sync-v1:" + code), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey(
+    { name:"PBKDF2", salt: enc.encode("litRadar-sync-salt"), iterations: 120000, hash:"SHA-256" },
+    km, { name:"AES-GCM", length:256 }, false, ["encrypt", "decrypt"]);
+  _syncKeys[code] = key;
+  return key;
+}
+function _b64(buf){
+  const b = new Uint8Array(buf);
+  let s = "";
+  for(let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+function _ub64(s){
+  const bin = atob(s);
+  const b = new Uint8Array(bin.length);
+  for(let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
+  return b;
+}
+async function _encPack(pack, code){
+  const key = await _syncKey(code);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name:"AES-GCM", iv }, key, new TextEncoder().encode(JSON.stringify(pack)));
+  return "g1." + _b64(iv) + "." + _b64(ct);
+}
+async function _decPack(blob, code){
+  const parts = String(blob || "").split(".");
+  if(parts.length !== 3 || parts[0] !== "g1") throw new Error("同步数据格式不对");
+  const key = await _syncKey(code);
+  const pt = await crypto.subtle.decrypt({ name:"AES-GCM", iv: _ub64(parts[1]) }, key, _ub64(parts[2]));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
+function hashStr(s){
+  let h = 2166136261 >>> 0;
+  for(let i = 0; i < s.length; i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+  return h.toString(16) + ":" + s.length;
+}
+function packCoreHash(p){
+  const core = {
+    fav: p.fav || {},
+    del: [...(p.del || [])].sort(),
+    read: p.read || {},
+    seen: p.seen || {}
+  };
+  return hashStr(JSON.stringify(core));
+}
+let syncBusy = false, syncInternal = false, syncTimer = null, syncState = null;
+function getSyncState(){
+  if(syncState) return syncState;
+  try{ syncState = JSON.parse(localStorage.getItem(K.sync) || "null") || { code:"", hash:"", at:0 }; }
+  catch(e){ syncState = { code:"", hash:"", at:0 }; }
+  return syncState;
+}
+function saveSyncState(st){
+  syncState = st;
+  try{ localStorage.setItem(K.sync, JSON.stringify(st)); }catch(e){}
+}
+function setSyncStatus(msg, cls){
+  const el = $("syncStatus");
+  if(!el) return;
+  el.textContent = msg;
+  el.className = "syncStatus" + (cls ? " " + cls : "");
+}
+function updateSyncStatus(extra){
+  const code = prefs.syncCode || "";
+  const base = syncBaseUrl();
+  if(!code && !base){ setSyncStatus(extra || "未配置：填好服务地址和同步码后自动同步（只同步收藏 / 已读 / 删除）", ""); return; }
+  if(!base){ setSyncStatus("还差「同步服务地址」：把 sync-worker 部署到 Cloudflare 后填上面", "err"); return; }
+  if(!code){ setSyncStatus("还差「同步码」：点「生成」或在另一台设备复制过来", ""); return; }
+  if(syncCodeNorm(code).length < 8){ setSyncStatus("同步码至少 8 位", "err"); return; }
+  if(extra){ setSyncStatus(extra, "ok"); return; }
+  const st = getSyncState();
+  if(st && st.code === syncCodeNorm(code) && st.at){
+    setSyncStatus("已连接 · 上次同步 " + fmtWhen(st.at) + "（改动后会自动同步）", "ok");
+  } else {
+    setSyncStatus("已配置 · 点「同步」开始第一次同步", "ok");
+  }
+}
+function scheduleSync(delay){
+  if(syncInternal) return;
+  const code = syncCodeNorm(prefs.syncCode || "");
+  if(!code || code.length < 8 || !syncBaseUrl()) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(()=>{ syncTimer = null; syncOnce(false); }, delay == null ? 2500 : delay);
+}
+async function syncOnce(manual){
+  const code = syncCodeNorm(prefs.syncCode || "");
+  const base = syncBaseUrl();
+  if(!code){ if(manual) toast("先填或生成一个同步码"); return false; }
+  if(code.length < 8){ if(manual) toast("同步码至少 8 位"); return false; }
+  if(!base){ setSyncStatus("还没填同步服务地址（部署 sync-worker 后把地址填上面）", "err"); if(manual) toast("还没填同步服务地址"); return false; }
+  if(!(window.crypto && window.crypto.subtle)){ setSyncStatus("当前环境不支持加密，请用 HTTPS 打开后再同步", "err"); return false; }
+  if(syncBusy){ if(manual) toast("正在同步，稍等…"); return false; }
+  if(navigator.onLine === false){ setSyncStatus("离线中：联网后再同步", "err"); if(manual) toast("当前离线"); return false; }
+  syncBusy = true;
+  setSyncStatus("正在同步…");
+  const url = base + "/v1/s/" + encodeURIComponent(code);
+  try{
+    let done = null;
+    for(let attempt = 0; attempt < 3 && !done; attempt++){
+      let remote = null;
+      const res = await fetch(url, { method:"GET", cache:"no-store" });
+      if(res.status === 404){ remote = null; }
+      else if(res.ok){ remote = await res.json(); }
+      else throw new Error("服务器返回 " + res.status);
+      let remotePack = null;
+      if(remote && remote.blob){
+        try{ remotePack = await _decPack(remote.blob, code); }
+        catch(e){ throw new Error("云端数据解不开：同步码可能填错了"); }
+      }
+      let merged = 0;
+      if(remotePack){
+        syncInternal = true;
+        try{
+          const c = mergePackData(remotePack);
+          merged = c.addFav + c.addDel + c.addRead;
+        }finally{ syncInternal = false; }
+      }
+      const pack = buildPack();
+      const h = packCoreHash(pack);
+      if(remotePack && packCoreHash(remotePack) === h){
+        saveSyncState({ code, hash: h, at: Date.now() });
+        done = { merged };
+        break;
+      }
+      const blob = await _encPack(pack, code);
+      const putResp = await fetch(url, {
+        method:"PUT",
+        headers:{ "content-type":"application/json" },
+        body: JSON.stringify({ baseV: remote ? (remote.v || 0) : 0, blob })
+      });
+      if(putResp.status === 409) continue;
+      if(!putResp.ok) throw new Error("上传失败（" + putResp.status + "）");
+      const saved = await putResp.json();
+      saveSyncState({ code, hash: h, at: saved.updatedAt || Date.now() });
+      done = { merged };
+    }
+    if(!done) throw new Error("云端有其他设备在写，重试几次仍未成功");
+    setSyncStatus((done.merged ? "已合并云端 " + done.merged + " 条新变化 · " : "") + "已同步 · " + fmtWhen(Date.now()), "ok");
+    if(manual) toast("同步完成");
+    syncBusy = false;
+    return true;
+  }catch(e){
+    syncBusy = false;
+    const msg = (e && e.message) ? e.message : String(e);
+    setSyncStatus("同步失败：" + msg, "err");
+    if(manual) toast("同步失败：" + msg);
+    return false;
+  }
+}
+function initSyncUI(){
+  const baseEl = $("syncBase"), codeEl = $("syncCode");
+  if(!baseEl || !codeEl) return;
+  baseEl.value = prefs.syncBase || "";
+  codeEl.value = prefs.syncCode || "";
+  const commit = ()=>{
+    const c = syncCodeNorm(codeEl.value);
+    if(c && codeEl.value !== c) codeEl.value = c;
+    prefs.syncCode = codeEl.value.trim();
+    prefs.syncBase = baseEl.value.trim();
+    savePrefs();
+    updateSyncStatus();
+    if(syncCodeNorm(prefs.syncCode).length >= 8 && syncBaseUrl()) scheduleSync(400);
+  };
+  baseEl.addEventListener("change", commit);
+  codeEl.addEventListener("change", commit);
+  $("syncGen").onclick = ()=>{
+    codeEl.value = genSyncCode();
+    prefs.syncCode = codeEl.value;
+    prefs.syncBase = baseEl.value.trim();
+    savePrefs();
+    updateSyncStatus("已生成同步码：另一台设备填同样的服务地址和这个码，再点「同步」");
+    if(syncBaseUrl()) syncOnce(false);
+  };
+  $("syncNow").onclick = ()=>{ commit(); syncOnce(true); };
+  updateSyncStatus();
+  if(syncCodeNorm(prefs.syncCode).length >= 8 && syncBaseUrl()) scheduleSync(800);
+}
+document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) scheduleSync(400); });
 $("selectBtn").onclick = ()=> enterSelect(!state.select);
 $("selExit").onclick = ()=> enterSelect(false);
 $("selNone").onclick = ()=>{ state.sel.clear(); renderList(); };
@@ -2595,6 +2825,7 @@ function updateOnline(){
   box.classList.add("show");
 }
 window.addEventListener("online", updateOnline);
+window.addEventListener("online", ()=>{ scheduleSync(800); });
 window.addEventListener("offline", updateOnline);
 
 /* ============ 启动 ============ */
@@ -2603,6 +2834,7 @@ renderTop();
 restoreCache();
 renderList();
 renderThemes();
+initSyncUI();
 setupInstallHint();
 updateOnline();
 if(cacheRestored) restoreScroll();
