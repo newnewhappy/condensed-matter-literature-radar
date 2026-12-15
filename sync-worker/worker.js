@@ -13,10 +13,10 @@
  *   DELETE /v1/s/<code>            -> 清空这个同步码下的数据
  *   OPTIONS 任意路径               -> CORS 预检
  *
- * 部署（当前线上用的方式）：Cloudflare Pages 项目 `litradar-sync`，
+ * 部署（当前线上用的方式）：Cloudflare Pages 项目 `litradar-sync-cn`，
  *       把本文件作为 `_worker.js` 直接上传（manifest 为 `{}`），
  *       在项目 Settings 里绑定 KV 命名空间，变量名 SYNC。
- *       地址为 https://litradar-sync.pages.dev ，页面已内置为默认服务地址。
+ *       地址为 https://litradar-sync-cn.pages.dev ，页面已内置为默认服务地址。
  *       也可以部署成普通 Worker（workers.dev），但国内网络常被屏蔽。
  */
 
