@@ -727,7 +727,8 @@ function setTags(it, tags){
 const state = {
   items:[], crTotal:0, crLoaded:0, arxivCount:0, fetching:false, hits:0, tab:"all",
   q:"", unread:false, newOnly:false, tag:"", source:"",
-  select:false, sel:new Set()
+  select:false, sel:new Set(),
+  covFrom:"", covKey:"", crCursor:null, crRange:null, chipsSig:""
 };
 
 function favKey(it){ return it.doi || it.key; }
@@ -781,6 +782,63 @@ function pad2(n){ n = String(n); return n.length < 2 ? "0" + n : n; }
 
 function dayStart(days){
   return new Date(Date.now() - days*DAY).toISOString().slice(0, 10);
+}
+
+function todayStr(){
+  return new Date().toISOString().slice(0, 10);
+}
+
+/* 当前「期刊 + arXiv」组合的指纹：只有这张单子变了才需要整窗重抓 */
+function covKeyNow(){
+  const issns = selectedIssns().slice().sort().join(",");
+  return issns + (prefs.sel.indexOf("arxiv") >= 0 ? "|arxiv" : "");
+}
+
+/* 缓存里最新一条的日期（期号日期可能在未来，超过今天的不要） */
+function newestItemDate(){
+  const today = todayStr();
+  let newest = "";
+  state.items.forEach(it => {
+    const d = String(it.date || "");
+    if(d && d <= today && d > newest) newest = d;
+  });
+  return newest;
+}
+
+/* 按当前时间窗 + 期刊选择从本地缓存里筛出来（不联网） */
+function windowPool(){
+  const from = dayStart(prefs.days);
+  const issns = selectedIssns();
+  const useArxiv = prefs.sel.indexOf("arxiv") >= 0;
+  const sel = new Set(issns.map(s => String(s).toLowerCase()));
+  if(useArxiv) sel.add("2331-8422");
+  return visibleItems().filter(it => {
+    if(it.date && String(it.date) < from) return false;
+    if(it.issn && !sel.has(String(it.issn).toLowerCase())) return false;
+    return true;
+  });
+}
+
+/* 把新抓到的并进已有列表：同一条保留旧的（摘要、命中标签由后面重算），
+   只补缺失字段。刷新/翻页都不会让已经显示的条目消失。返回真正新增条数。 */
+function mergeIntoItems(incoming){
+  const byKey = new Map();
+  state.items.forEach(it => { if(it) byKey.set(favKey(it), it); });
+  let added = 0;
+  (incoming || []).forEach(it => {
+    if(!it) return;
+    const k = favKey(it);
+    const old = byKey.get(k);
+    if(old){
+      if(old.abstract === undefined && it.abstract !== undefined) old.abstract = it.abstract;
+      if(!old.issn && it.issn) old.issn = it.issn;
+    }else{
+      byKey.set(k, it);
+      added++;
+    }
+  });
+  state.items = sortByDate(dedupe(Array.from(byKey.values())));
+  return added;
 }
 
 function fmtAuthors(list){
@@ -905,17 +963,22 @@ async function jsonFetch(url, label, tries){
   throw lastErr || new Error((label||"") + " 请求失败");
 }
 
-function buildCrossrefUrl(issns, days, offset){
-  const filter = ["from-pub-date:" + dayStart(days)].concat(issns.map(i => "issn:" + i)).join(",");
+/* Crossref 的 offset 超过 10000 会直接 400（官方限制），改走 cursor 深翻页：
+   cursor=* 拿第一页，之后把响应里的 next-cursor 带上拿下一页，页数不限。
+   注意 cursor 不能和 sort=published 同用，所以排序放到本机做（sortByDate）。 */
+function buildCrossrefUrl(issns, fromStr, untilStr, cursor){
+  const filter = ["from-pub-date:" + fromStr]
+    .concat(untilStr ? ["until-pub-date:" + untilStr] : [])
+    .concat(issns.map(i => "issn:" + i)).join(",");
   return "https://api.crossref.org/works?filter=" + filter +
-    "&rows=" + PAGE_SIZE + "&sort=published&order=desc&offset=" + (offset || 0) +
-    "&select=DOI,title,author,container-title,published";
+    "&rows=" + PAGE_SIZE + "&cursor=" + encodeURIComponent(cursor || "*") +
+    "&select=DOI,title,author,container-title,published,ISSN";
 }
 
-function buildArxivUrl(days){
+function buildArxivUrl(fromStr){
   const filter = "primary_location.source.issn:2331-8422" +
     ",primary_topic.subfield.id:3104" +
-    ",from_publication_date:" + dayStart(days);
+    ",from_publication_date:" + fromStr;
   return "https://api.openalex.org/works?filter=" + filter +
     "&per-page=" + ARXIV_LIMIT + "&sort=publication_date:desc" +
     "&select=id,doi,title,publication_date,authorships,primary_location,abstract_inverted_index";
@@ -939,6 +1002,7 @@ function toCrossrefItem(it){
     key: doi || ("cr-" + Math.random().toString(36).slice(2)),
     doi: doi,
     src: "crossref",
+    issn: String((it.ISSN && it.ISSN[0]) || "").toLowerCase(),
     title: tidy(it.title && it.title[0]) || "(无标题)",
     authors: fmtAuthors((it.author || []).map(a => a.family || a.name || "")),
     journal: tidy((it["container-title"] || [])[0] || ""),
@@ -956,6 +1020,7 @@ function toOpenAlexItem(w){
     doi: doi,
     oaId: oaId,
     src: "openalex",
+    issn: "2331-8422",
     title: tidy(w.title) || "(无标题)",
     authors: fmtAuthors((w.authorships || []).map(a => a.author && a.author.display_name)),
     journal: tidy(src.display_name || src.host_organization_name || "arXiv"),
@@ -971,22 +1036,27 @@ function invertToText(inv){
   return words.filter(Boolean).join(" ").trim();
 }
 
-async function fetchCrossrefPage(issns, days, offset){
-  const d = await jsonFetch(buildCrossrefUrl(issns, days, offset), "Crossref");
+async function fetchCrossrefPage(issns, fromStr, untilStr, cursor){
+  const d = await jsonFetch(buildCrossrefUrl(issns, fromStr, untilStr, cursor), "Crossref");
   const msg = (d && d.message) || {};
-  return { items: (msg.items || []).map(toCrossrefItem).filter(Boolean), total: msg["total-results"] || 0 };
+  return {
+    items: (msg.items || []).map(toCrossrefItem).filter(Boolean),
+    total: msg["total-results"] || 0,
+    next: msg["next-cursor"] || null
+  };
 }
 
-async function fetchArxiv(days){
-  const d = await jsonFetch(buildArxivUrl(days), "arXiv(OpenAlex)");
+async function fetchArxiv(fromStr){
+  const d = await jsonFetch(buildArxivUrl(fromStr), "arXiv(OpenAlex)");
   return ((d && d.results) || []).map(toOpenAlexItem).filter(Boolean);
 }
 
 /* Crossref 的摘要覆盖率只有两成多（APS 系基本为 0），改用 OpenAlex 按 ISSN 批量补齐。
    OpenAlex 的 OR 只支持同一字段，所以 ISSN 用 | 连接、日期用逗号。 */
-async function fetchOpenAlexAbstracts(issns, days){
+async function fetchOpenAlexAbstracts(issns, fromStr, untilStr){
   const filter = "primary_location.source.issn:" + issns.join("|") +
-    ",from_publication_date:" + dayStart(days);
+    ",from_publication_date:" + fromStr +
+    (untilStr ? ",to_publication_date:" + untilStr : "");
   const url = "https://api.openalex.org/works?filter=" + filter +
     "&per-page=200&sort=publication_date:desc" +
     "&select=doi,abstract_inverted_index";
@@ -1002,10 +1072,10 @@ async function fetchOpenAlexAbstracts(issns, days){
 }
 
 /* 补摘要 → 重算命中词 → 标出「只有摘要里命中」的条目 */
-async function enrichAbstracts(issns){
+async function enrichAbstracts(issns, fromStr, untilStr){
   if(!issns || !issns.length) return 0;
   let map = {};
-  try{ map = await fetchOpenAlexAbstracts(issns, prefs.days); }catch(e){ map = {}; }
+  try{ map = await fetchOpenAlexAbstracts(issns, fromStr || dayStart(prefs.days), untilStr || null); }catch(e){ map = {}; }
   let n = 0;
   state.items.forEach(it=>{
     if(it.abstract === undefined && it.doi && map[it.doi]) it.abstract = map[it.doi];
@@ -1196,7 +1266,7 @@ function renderTop(){
     b.onclick = ()=>{
       const i = prefs.sel.indexOf(c.id);
       if(i >= 0) prefs.sel.splice(i, 1); else prefs.sel.push(c.id);
-      savePrefs(); renderTop();
+      savePrefs(); renderTop(); renderList();
     };
     jc.appendChild(b);
   });
@@ -1211,7 +1281,7 @@ function renderTop(){
       }else{
         c.on = c.on === false;
       }
-      savePrefs(); renderTop();
+      savePrefs(); renderTop(); renderList();
     };
     jc.appendChild(b);
   });
@@ -1325,7 +1395,16 @@ function renderTagBar(){
 
 function renderList(){
   const favTab = state.tab === "fav";
-  const pool = favTab ? favList() : visibleItems();
+  /* 关键词变了就重算命中标签（本地缓存里存的是旧关键词的 chips） */
+  const sig = prefs.kws.join(" | ");
+  if(state.chipsSig !== sig){
+    state.chipsSig = sig;
+    state.items.forEach(it => {
+      it.chips = chipsFor(it);
+      it.hitByAbs = it.chips.length > 0 && termsInTitle(it).length === 0;
+    });
+  }
+  const pool = favTab ? favList() : windowPool();
   let shown = favTab ? pool : pool.filter(isHit);
   hiddenByTitle = 0;
   if(!favTab && prefs.titleOnly){
@@ -1362,7 +1441,7 @@ function renderList(){
     $("list").innerHTML = '<div class="empty">还没有数据<br>点右上角 ⟳ 抓取最近 ' + prefs.days + " 天的文献</div>";
   }
 
-  const canMore = !favTab && state.crLoaded > 0 && state.crLoaded < state.crTotal;
+  const canMore = !favTab && !!state.crCursor && state.crLoaded > 0 && state.crLoaded < state.crTotal;
   $("moreRow").style.display = canMore ? "block" : "none";
   $("moreBtn").textContent = "加载更多（已 " + state.crLoaded + " / " + state.crTotal + " 条）";
   const endNote = $("endNote");
@@ -1399,7 +1478,7 @@ function updateQMeta(){
 }
 
 function renderFoot(){
-  const fetched = visibleItems().length;
+  const fetched = windowPool().length;
   const stale = !prefs.last || (Date.now() - prefs.last.ts > STALE_MS);
   let left;
   if(state.tab === "fav"){
@@ -1438,24 +1517,41 @@ function setError(msg, lead){
 
 /* ============ 本地缓存 ============ */
 /* 抓到的列表存一份到本地：关掉应用再打开，直接回到上次的页面和位置 */
+function compactItems(items){
+  return items.slice(0, 3000).map(it => {
+    const o = {
+      key: it.key, doi: it.doi || "", oaId: it.oaId || "", src: it.src || "",
+      title: it.title || "", authors: it.authors || "", journal: it.journal || "",
+      date: it.date || "", issn: it.issn || "",
+      chips: it.chips || [], hb: it.hitByAbs ? 1 : 0, na: it.abstract === "" ? 1 : 0
+    };
+    if(it.abstract) o.ab = String(it.abstract).slice(0, 1500);
+    return o;
+  });
+}
+
 function saveCache(){
   if(!state.items.length) return;
-  const items = state.items.slice(0, 300).map(it => ({
-    key: it.key, doi: it.doi || "", oaId: it.oaId || "", src: it.src || "",
-    title: it.title || "", authors: it.authors || "", journal: it.journal || "", date: it.date || "",
-    chips: it.chips || [], hb: it.hitByAbs ? 1 : 0, na: it.abstract === "" ? 1 : 0
-  }));
   const payload = {
     ts: Date.now(), tab: state.tab,
-    crLoaded: state.crLoaded, crTotal: state.crTotal, arxiv: state.arxivCount, items
+    crLoaded: state.crLoaded, crTotal: state.crTotal, arxiv: state.arxivCount,
+    covFrom: state.covFrom, covKey: state.covKey,
+    crCursor: state.crCursor, crRange: state.crRange,
+    items: compactItems(state.items)
   };
   try{
     localStorage.setItem(K.cache, JSON.stringify(payload));
   }catch(e){
     try{
-      payload.items = payload.items.slice(0, 80);
+      /* 空间不够：先丢掉摘要文本，再不够就只留最新的 800 条 */
+      payload.items = payload.items.map(it => { const c = Object.assign({}, it); delete c.ab; return c; });
       localStorage.setItem(K.cache, JSON.stringify(payload));
-    }catch(e2){ /* 空间实在不够就算了，不影响主流程 */ }
+    }catch(e2){
+      try{
+        payload.items = payload.items.slice(0, 800);
+        localStorage.setItem(K.cache, JSON.stringify(payload));
+      }catch(e3){ /* 空间实在不够就算了，不影响主流程 */ }
+    }
   }
 }
 
@@ -1466,12 +1562,17 @@ function restoreCache(){
   if(!c || !Array.isArray(c.items) || !c.items.length) return;
   state.items = c.items.map(it=>{
     if(it.hb != null) it.hitByAbs = !!it.hb;
-    if(it.na) it.abstract = "";
+    if(it.ab) it.abstract = it.ab;
+    else if(it.na) it.abstract = "";
     return it;
   });
   state.crLoaded = c.crLoaded || 0;
   state.crTotal = c.crTotal || c.items.length;
   state.arxivCount = c.arxiv || 0;
+  state.covFrom = c.covFrom || "";
+  state.covKey = c.covKey || "";
+  state.crCursor = c.crCursor || null;
+  state.crRange = c.crRange || null;
   if(c.tab === "fav") state.tab = "fav";
   if(!prefs.last){
     prefs.last = { ts: c.ts || Date.now(), fetched: c.items.length, total: c.crTotal || 0, arxiv: c.arxiv || 0 };
@@ -1505,44 +1606,59 @@ function restoreScroll(){
 async function runFetch(){
   if(state.fetching) return;
   if(!prefs.kws.length) { toast("先加一个关键词"); return; }
-  expanded.clear();
   const issns = selectedIssns();
   const useArxiv = prefs.sel.indexOf("arxiv") >= 0;
   if(!issns.length && !useArxiv){ toast("至少选一个期刊"); return; }
+
+  /* 三种模式：
+     full = 第一次 / 换过期刊，整窗抓
+     gap  = 时间窗比已有缓存更早，只补抓缺的那段旧数据
+     inc  = 本地已覆盖这个窗口，只检查比最新一条更新的（增量刷新） */
+  const winFrom = dayStart(prefs.days);
+  const covKey = covKeyNow();
+  let from, until, mode;
+  if(!state.items.length || !state.covFrom || state.covKey !== covKey){
+    from = winFrom; until = null; mode = "full";
+  }else if(state.covFrom > winFrom){
+    from = winFrom; until = state.covFrom; mode = "gap";
+  }else{
+    const newest = newestItemDate();
+    from = newest && newest > winFrom ? newest : winFrom;
+    until = null; mode = "inc";
+  }
 
   state.fetching = true;
   const btn = $("refreshBtn");
   btn.disabled = true;
   $("refreshIcon").classList.add("spin");
-  setStatus("正在抓取最近 " + prefs.days + " 天的文献…");
+  setStatus(mode === "inc"
+    ? "正在检查更新（" + from + " 之后）…"
+    : mode === "gap"
+      ? "正在补抓 " + from + " ~ " + until + " 的文献…"
+      : "正在抓取最近 " + prefs.days + " 天的文献…");
 
   const prevItems = state.items.slice();
-  state.items = []; state.crTotal = 0; state.crLoaded = 0; state.arxivCount = 0;
-  $("list").innerHTML = "";
-  $("moreRow").style.display = "none";
-
   const errors = [];
+  let incoming = [];
+  let cr = null;
   const tasks = [];
 
   if(issns.length){
-    tasks.push(fetchCrossrefPage(issns, prefs.days, 0).then(r=>{
-      state.items = state.items.concat(r.items);
-      state.crTotal = r.total;
-      state.crLoaded = r.items.length;
+    tasks.push(fetchCrossrefPage(issns, from, until, "*").then(r=>{
+      cr = r;
+      incoming = incoming.concat(r.items);
     }).catch(e => errors.push("Crossref：" + e.message)));
   }
   if(useArxiv){
-    tasks.push(fetchArxiv(prefs.days).then(items=>{
-      state.items = state.items.concat(items);
-      state.arxivCount = items.length;
+    tasks.push(fetchArxiv(mode === "inc" ? from : winFrom).then(items=>{
+      incoming = incoming.concat(items);
     }).catch(e => errors.push("arXiv：" + e.message)));
   }
 
   await Promise.all(tasks);
 
   /* 全军覆没时不要把用户原来的列表清掉 */
-  if(!state.items.length && errors.length){
-    state.items = prevItems;
+  if(!incoming.length && errors.length){
     state.fetching = false;
     btn.disabled = false;
     $("refreshIcon").classList.remove("spin");
@@ -1553,24 +1669,27 @@ async function runFetch(){
     return;
   }
 
-  state.items = sortByDate(dedupe(state.items));
+  /* 合并：已有条目原样保留，新条目并进来，列表从头到尾不清空 */
+  const beforeKeys = new Set(state.items.map(favKey));
+  const added = mergeIntoItems(incoming);
+  state.chipsSig = "";
 
-  /* 「本次新增」= 这次才第一次见到的条目。第一次使用时不算，免得满屏都标「新」 */
+  /* 「本次新增」= 这次第一次见到的条目。第一次使用时不算，免得满屏都标「新」 */
   const hadSeen = Object.keys(seenMap).length > 0;
   freshKeys = new Set();
-  state.items.forEach(it=>{
-    const k = favKey(it);
-    if(hadSeen && !seenMap[k] && !seenMap[it.key]) freshKeys.add(it.key);
-  });
   const seenNow = Date.now();
-  state.items.forEach(it=>{ seenMap[favKey(it)] = seenNow; seenMap[it.key] = seenNow; });
+  state.items.forEach(it => {
+    const k = favKey(it);
+    if(hadSeen && !beforeKeys.has(k) && !seenMap[k] && !seenMap[it.key]) freshKeys.add(it.key);
+    seenMap[k] = seenNow; seenMap[it.key] = seenNow;
+  });
   saveSeen();
   state.source = "live";
 
   /* 摘要补齐：这一步决定了「命中」是不是只看标题 */
-  if(state.items.length){
+  if(state.items.length && issns.length){
     setStatus("正在核对摘要（决定命中判定）…");
-    state.absCount = await enrichAbstracts(issns);
+    state.absCount = await enrichAbstracts(issns, from, until);
   }
 
   /* 旧版收藏只存了 DOI/key，这次抓到同一条就补全快照 */
@@ -1580,6 +1699,22 @@ async function runFetch(){
     if(fav[k] && fav[k].legacy){ fav[k] = snapshot(it); upgraded++; }
   });
   if(upgraded) savePrefs();
+
+  /* 覆盖范围 & 翻页游标 */
+  if((mode === "full" || mode === "gap") && (cr || !issns.length)) state.covFrom = winFrom;
+  if(!state.covFrom && (cr || !issns.length)) state.covFrom = winFrom;
+  state.covKey = covKey;
+  if(cr){
+    state.crCursor = cr.next || null;
+    state.crTotal = cr.total || 0;
+    state.crLoaded = cr.items.length;
+    state.crRange = { from: from, until: until };
+    if(!cr.items.length || !cr.next) state.crLoaded = state.crTotal;
+  }else{
+    state.crCursor = null;
+  }
+  state.arxivCount = state.items.filter(it => it.src === "openalex").length;
+
   prefs.last = {
     ts: Date.now(),
     fetched: state.items.length,
@@ -1595,20 +1730,28 @@ async function runFetch(){
   renderList();
   saveCache();
   const parts = [];
-  parts.push("Crossref " + Math.min(state.crLoaded, state.crTotal) + "/" + state.crTotal + " 条");
+  if(cr) parts.push("Crossref " + Math.min(state.crLoaded, state.crTotal) + "/" + state.crTotal + " 条");
   if(useArxiv) parts.push("arXiv " + state.arxivCount + " 条");
   if(state.absCount) parts.push("摘要 " + state.absCount + " 条");
+  let lead = "";
+  if(mode === "inc"){
+    lead = added
+      ? "检查完毕：新增 " + added + " 条 · 共缓存 " + state.items.length + " 条"
+      : "已是最新，没有新条目 · 共缓存 " + state.items.length + " 条";
+  }
   if(errors.length){
     setError(errors.join("；"), state.items.length ? parts.join(" · ") : "");
   }else{
-    setStatus(parts.join(" · "));
+    setStatus((lead ? escapeHtml(lead) + (parts.length ? " · " : "") : "") + escapeHtml(parts.join(" · ")));
   }
 }
 
 async function loadMore(){
   if(state.fetching) return;
   const issns = selectedIssns();
-  if(!issns.length || state.crLoaded >= state.crTotal) return;
+  if(!issns.length || !state.crLoaded || state.crLoaded >= state.crTotal) return;
+  if(!state.crRange) state.crRange = { from: dayStart(prefs.days), until: null };
+  const cursor = state.crCursor || "*";
   state.fetching = true;
   const btn = $("moreBtn");
   const note = $("moreNote");
@@ -1617,13 +1760,16 @@ async function loadMore(){
   const beforeHits = state.hits;
   btn.disabled = true; btn.textContent = "加载中…（下一页 " + PAGE_SIZE + " 条）";
   try{
-    const r = await fetchCrossrefPage(issns, prefs.days, state.crLoaded);
-    state.items = sortByDate(dedupe(state.items.concat(r.items)));
+    const r = await fetchCrossrefPage(issns, state.crRange.from, state.crRange.until, cursor);
+    state.crCursor = r.next || null;
+    if(cursor === "*") state.crLoaded = 0;
     state.crLoaded += r.items.length;
     state.crTotal = r.total || state.crTotal;
+    mergeIntoItems(r.items);
+    state.chipsSig = "";
     /* 一条都没回来，说明接口已到末尾，别让按钮无限转 */
-    if(!r.items.length) state.crLoaded = state.crTotal;
-    state.absCount = await enrichAbstracts(issns);
+    if(!r.items.length || !r.next){ state.crLoaded = state.crTotal; state.crCursor = null; }
+    state.absCount = await enrichAbstracts(issns, state.crRange.from, state.crRange.until);
     renderList();
 
     /* 这次新出现、并且真的显示出来的条目 */
@@ -1644,6 +1790,8 @@ async function loadMore(){
     }
     saveCache();
   }catch(e){
+    /* cursor 可能过期：下次点按钮重新从第一页拿（结果按 key 去重，不会重复显示） */
+    state.crCursor = "*";
     setError("加载更多失败：" + e.message);
   }finally{
     state.fetching = false;
@@ -1683,9 +1831,9 @@ function addKeyword(){
   savePrefs(); refreshAll();
 }
 
-$("presetBtn").onclick = ()=>{ prefs.sel = PRESET_8.slice(); savePrefs(); renderTop(); };
-$("selAllBtn").onclick = ()=>{ prefs.sel = CATALOG.map(c => c.id); savePrefs(); renderTop(); };
-$("selNoneBtn").onclick = ()=>{ prefs.sel = []; savePrefs(); renderTop(); };
+$("presetBtn").onclick = ()=>{ prefs.sel = PRESET_8.slice(); savePrefs(); renderTop(); renderList(); };
+$("selAllBtn").onclick = ()=>{ prefs.sel = CATALOG.map(c => c.id); savePrefs(); renderTop(); renderList(); };
+$("selNoneBtn").onclick = ()=>{ prefs.sel = []; savePrefs(); renderTop(); renderList(); };
 
 $("issnAdd").onclick = addIssn;
 $("issnInput").addEventListener("keydown", e=>{ if(e.key === "Enter") addIssn(); });
@@ -1749,12 +1897,23 @@ async function addIssn(){
   }
 }
 
+/* 切时间窗：先本地过滤立刻重画（不联网）；只有本地缓存没覆盖到更早那段才去补抓 */
+function onWindowChange(){
+  renderList();
+  if(state.fetching || !state.items.length || !prefs.kws.length) return;
+  if(!state.covKey || state.covKey !== covKeyNow()){ runFetch(); return; }
+  if(state.covFrom && state.covFrom <= dayStart(prefs.days)) return;
+  runFetch();
+}
+
 $("seg").addEventListener("click", e=>{
   const b = e.target.closest("button");
   if(!b) return;
-  prefs.days = +b.dataset.days;
+  const days = +b.dataset.days;
+  if(days === prefs.days) return;
+  prefs.days = days;
   savePrefs(); renderTop();
-  if(state.items.length) runFetch();
+  onWindowChange();
 });
 
 $("tabs").addEventListener("click", e=>{
@@ -2192,17 +2351,34 @@ async function loadPublishedData(){
       copy.hitByAbs = copy.chips.length > 0 && termsInTitle(copy).length === 0;
       return copy;
     });
-    state.items = sortByDate(dedupe(items));
-    state.crLoaded = state.crTotal = state.items.length;
+    /* 并进已有缓存，而不是把用户翻了半天的列表整个换掉 */
+    const hadItems = state.items.length > 0;
+    const beforeKeys = new Set(state.items.map(favKey));
+    mergeIntoItems(items);
+    state.chipsSig = "";
+    if(!hadItems){
+      state.crLoaded = state.crTotal = state.items.length;
+      state.crCursor = null;
+      state.crRange = null;
+      state.covFrom = "";
+      state.covKey = covKeyNow();
+    }else if(state.covKey !== covKeyNow()){
+      /* 期刊选择换过，之前的覆盖范围不再作数 */
+      state.covFrom = "";
+      state.covKey = covKeyNow();
+    }
     state.arxivCount = state.items.filter(it => it.src === "openalex").length;
     state.absCount = state.items.filter(it => it.abstract).length;
     state.source = "published";
 
     const hadSeen = Object.keys(seenMap).length > 0;
     freshKeys = new Set();
-    state.items.forEach(it=>{ if(hadSeen && !seenMap[favKey(it)]) freshKeys.add(it.key); });
     const now = Date.now();
-    state.items.forEach(it=>{ seenMap[favKey(it)] = now; });
+    state.items.forEach(it=>{
+      const k = favKey(it);
+      if(hadSeen && !beforeKeys.has(k) && !seenMap[k]) freshKeys.add(it.key);
+      seenMap[k] = now;
+    });
     saveSeen();
 
     if(gen) try{ localStorage.setItem(PUBLISHED_TS, String(gen)); }catch(e){}
