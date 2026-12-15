@@ -13,9 +13,11 @@
  *   DELETE /v1/s/<code>            -> 清空这个同步码下的数据
  *   OPTIONS 任意路径               -> CORS 预检
  *
- * 部署：Cloudflare 控制台 → Workers & Pages → 创建 Worker → 粘贴本文件 →
- *       在 Settings → Bindings 里加一个 KV namespace 绑定，变量名 SYNC →
- *       把 Worker 的地址（https://<名字>.<子域>.workers.dev）填进页面「同步服务地址」。
+ * 部署（当前线上用的方式）：Cloudflare Pages 项目 `litradar-sync`，
+ *       把本文件作为 `_worker.js` 直接上传（manifest 为 `{}`），
+ *       在项目 Settings 里绑定 KV 命名空间，变量名 SYNC。
+ *       地址为 https://litradar-sync.pages.dev ，页面已内置为默认服务地址。
+ *       也可以部署成普通 Worker（workers.dev），但国内网络常被屏蔽。
  */
 
 const CORS = {
