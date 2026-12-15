@@ -1,14 +1,41 @@
 # 文献雷达 · 跨设备同步服务
 
 给「同一个人的手机 + 电脑」同步收藏、已读、删除用的最小后端。  
-只有一个 Cloudflare Worker + 一个 KV 命名空间，免费额度远远够用（10 万读/天、1000 写/天）。
+只有一段 Worker 代码 + 一个 KV 命名空间，免费额度远远够用（10 万读/天、1000 写/天）。
+当前线上部署在 Cloudflare **Pages** 项目 `litradar-sync` 上（`_worker.js` 模式），
+地址 `https://litradar-sync.pages.dev`，页面已把它作为默认「同步服务地址」，
+用户一般只需要填同步码。
 
 ## 它存什么
 
 页面会把同步包（收藏/删除/已读/已知）先用**同步码派生出来的密钥做 AES-GCM 加密**，
 再上传；Worker 只按同步码存取这段密文，看不到内容。同步码丢了 = 这份数据解不开。
 
-## 部署（网页控制台，不用装任何东西）
+## 部署（Cloudflare Pages 的 `_worker.js` 模式，当前线上用的）
+
+1. 打开 <https://dash.cloudflare.com> 登录（没有账号就注册一个，免费）。
+2. 左侧 **Workers & Pages** → **Create** → **Pages** → **Upload assets**（或直接建一个空项目），
+   项目名填 `litradar-sync`。
+3. 在项目 **Settings** → **Bindings** → 添加 **KV namespace**，变量名填 `SYNC`。
+4. 页面上传时把 `worker.js` 改名为 `_worker.js` 一起上传（只有 `_worker.js` 也行，不需要其他静态文件）。
+   也可以用命令行：
+
+   ```bash
+   # 直接上传 _worker.js（multipart 表单：manifest={} + _worker.js）
+   curl -X POST "https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/pages/projects/litradar-sync/deployments" \
+     -H "Authorization: Bearer <API_TOKEN>" \
+     -F "manifest={}" \
+     -F "_worker.js=@worker.js;type=application/javascript;filename=_worker.js" \
+     -F "commit_message=deploy sync worker"
+   ```
+
+5. 部署完成后地址是 `https://litradar-sync.pages.dev`，页面已内置为默认服务地址；
+   在页面设置区填/生成同步码即可，同一人的另一台设备填**同样的同步码**。
+
+> 国内网络下 `*.workers.dev` 常被 DNS 污染/SNI 阻断，所以线上用 `*.pages.dev`；
+> 如果以后重建项目，地址会变，在页面「同步服务地址」里改一下即可；数据在新 KV 里是空的。
+
+## 部署（普通 Cloudflare Worker，可选）
 
 1. 打开 <https://dash.cloudflare.com> 登录（没有账号就注册一个，免费）。
 2. 左侧 **Workers & Pages** → **Create** → **Create Worker**，名字随意（例如 `litradar-sync`）→ **Deploy**。
