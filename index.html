@@ -356,14 +356,14 @@ body[data-theme="night"] .qmeta b{color:#cfd8ee}
     <div class="hr"></div>
     <div class="label">跨设备同步</div>
     <div class="syncLine">
-      <input class="syncInput" id="syncBase" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="同步服务地址（部署 Worker 后填一次）">
+      <input class="syncInput" id="syncBase" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="同步服务地址（默认已配好，一般不用改）">
     </div>
     <div class="syncLine">
       <input class="syncInput" id="syncCode" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="同步码，两台设备填同一个">
       <button class="minitoggle" id="syncGen" type="button" title="生成一个随机同步码">生成</button>
       <button class="minitoggle" id="syncNow" type="button" title="立刻和云端同步">同步</button>
     </div>
-    <div class="syncStatus" id="syncStatus">未配置：填好服务地址和同步码后自动同步（只同步收藏 / 已读 / 删除）</div>
+    <div class="syncStatus" id="syncStatus">未配置：点「生成」得到同步码，另一台设备填同一个码就会自动同步（只同步收藏 / 已读 / 删除）</div>
     <div class="syncRow">
       <button class="minitoggle" id="exportPack" type="button" title="把收藏、已读、偏好导出成一个文件">导出同步包</button>
       <button class="minitoggle" id="importPack" type="button" title="把另一台设备导出的同步包合并进来">导入同步包</button>
@@ -483,7 +483,7 @@ const ARXIV_LIMIT = 60;
 const DAY = 86400000;
 const STALE_MS = 12 * 3600 * 1000;
 /* 部署 Cloudflare Worker 后把地址填在这里（见 sync-worker/README.md），页面就不用每个人再填一次 */
-const SYNC_DEFAULT = "";
+const SYNC_DEFAULT = "https://litradar-sync.pages.dev";
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const CATALOG = [
@@ -2353,7 +2353,7 @@ async function syncOnce(manual){
 function initSyncUI(){
   const baseEl = $("syncBase"), codeEl = $("syncCode");
   if(!baseEl || !codeEl) return;
-  baseEl.value = prefs.syncBase || "";
+  baseEl.value = prefs.syncBase || SYNC_DEFAULT || "";
   codeEl.value = prefs.syncCode || "";
   const commit = ()=>{
     const c = syncCodeNorm(codeEl.value);
