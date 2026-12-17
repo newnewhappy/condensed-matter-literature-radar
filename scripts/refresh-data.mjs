@@ -211,7 +211,7 @@ async function main(){
   const filter = "from-pub-date:" + from + (issns.length ? "," + issns.map(i => "issn:" + i).join(",") : "");
   const crUrl = "https://api.crossref.org/works?filter=" + encodeURIComponent(filter) +
     "&rows=1000&sort=published&order=desc" +
-    "&select=DOI,title,author,container-title,published,published-online,issued,created,abstract";
+    "&select=DOI,title,author,container-title,published,published-online,issued,created,abstract,ISSN";
 
   console.log("Crossref …", from, issns.length, "ISSNs");
   const cr = await jget(crUrl, "Crossref");
