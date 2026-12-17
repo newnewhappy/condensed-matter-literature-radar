@@ -133,6 +133,75 @@ function openAlexItem(w){
   };
 }
 
+/* arXiv 官方 API（export.arxiv.org）返回 Atom；Node 没有 CORS 限制可直接抓。
+   之前走 OpenAlex + primary_topic.subfield.id:3104 会漏文章（还只取 120 条）。 */
+function decodeXml(s){
+  return String(s || "")
+    .replace(/&#x([0-9a-fA-F]+);/g, (m, h) => { try{ return String.fromCodePoint(parseInt(h, 16)); }catch(e){ return m; } })
+    .replace(/&#(\d+);/g, (m, d) => { try{ return String.fromCodePoint(+d); }catch(e){ return m; } })
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+}
+function tagText(block, tag){
+  const t = tag.replace(":", "\\:");
+  const m = new RegExp("<" + t + "(?:\\s[^>]*)?>([\\s\\S]*?)</" + t + ">").exec(block);
+  return m ? decodeXml(m[1]).replace(/\s+/g, " ").trim() : "";
+}
+function parseArxivFeed(xml){
+  const totalM = /<opensearch:totalResults[^>]*>(\d+)</.exec(xml);
+  const items = [];
+  String(xml).split(/<entry(?:\s[^>]*)?>/).slice(1).forEach(block=>{
+    const idM = /\/abs\/([^\/?#]+)/.exec(tagText(block, "id"));
+    if(!idM) return;
+    const authors = [];
+    const re = /<author>\s*<name>([\s\S]*?)<\/name>\s*<\/author>/g;
+    let mm;
+    while((mm = re.exec(block))) authors.push(decodeXml(mm[1]).replace(/\s+/g, " ").trim());
+    const id = idM[1].replace(/v\d+$/i, "");
+    const doi = tagText(block, "arxiv:doi").toLowerCase() || ("10.48550/arxiv." + id);
+    const abs = tidy(tagText(block, "summary"));
+    items.push({
+      key: doi,
+      doi: doi,
+      src: "arxiv",
+      title: tidy(tagText(block, "title")) || "(无标题)",
+      authors: fmtAuthors(authors),
+      journal: "arXiv",
+      date: tagText(block, "published").slice(0, 10),
+      ...(abs ? { abstract: abs.slice(0, MAX_ABS) } : {})
+    });
+  });
+  return { total: totalM ? parseInt(totalM[1], 10) : items.length, items };
+}
+async function fetchArxivApi(from){
+  const compact = String(from || "").replace(/-/g, "");
+  const now = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+  const q = "cat:cond-mat.* AND submittedDate:[" + compact + "0000 TO " + now + "2359]";
+  const all = [];
+  let start = 0, total = Infinity;
+  for(let page = 0; page < 3; page++){
+    const url = "https://export.arxiv.org/api/query?search_query=" + encodeURIComponent(q) +
+      "&start=" + start + "&max_results=200&sortBy=submittedDate&sortOrder=descending";
+    let r = null;
+    for(let attempt = 0; attempt < 4; attempt++){
+      try{ r = await fetch(url, { headers: { "User-Agent": UA, "Accept": "application/atom+xml" } }); }
+      catch(e){ r = null; }
+      if(r && r.ok) break;
+      if(r && r.status !== 429 && r.status < 500) throw new Error("arXiv API HTTP " + r.status);
+      r = null;
+      await new Promise(s => setTimeout(s, 3000 * (attempt + 1)));
+    }
+    if(!r) throw new Error("arXiv API 重试后仍失败");
+    const parsed = parseArxivFeed(await r.text());
+    all.push(...parsed.items);
+    total = parsed.total;
+    start += parsed.items.length;
+    if(!parsed.items.length || start >= total) break;
+    await new Promise(s => setTimeout(s, 3000));
+  }
+  return all;
+}
+
 async function main(){
   const from = dayStart(WINDOW_DAYS);
   const issns = JOURNALS.flatMap(j => j.issns);
@@ -168,14 +237,9 @@ async function main(){
     console.warn("  OpenAlex 摘要失败，跳过：", e.message);
   }
 
-  /* arXiv：走 OpenAlex，分类限凝聚态 */
+  /* arXiv：走官方 API（cond-mat.*，按提交日期），不再用 OpenAlex 的 topic 过滤（会漏） */
   try{
-    const url = "https://api.openalex.org/works?filter=" + encodeURIComponent(
-      "primary_location.source.issn:" + ARXIV.issns[0] +
-      ",primary_topic.subfield.id:3104,from_publication_date:" + from
-    ) + "&per-page=120&sort=publication_date:desc&select=id,doi,title,publication_date,authorships,primary_location,abstract_inverted_index";
-    const d = await jget(url, "arXiv(OpenAlex)");
-    const arx = ((d && d.results) || []).map(openAlexItem).filter(x => x && x.key);
+    const arx = await fetchArxivApi(from);
     items.push(...arx);
     console.log("   arXiv", arx.length, "条");
   }catch(e){
@@ -184,7 +248,10 @@ async function main(){
 
   /* 去重：DOI 优先，其次归一化标题 + 第一作者姓 */
   const normTitle = t => String(t || "").toLowerCase().replace(/[^0-9a-z\u4e00-\u9fff]+/g, " ").trim().slice(0, 90);
-  const firstSurname = it => String(it.authors || "").split(/[,;、]/)[0].trim().toLowerCase();
+  const firstSurname = it => {
+    const words = String(it.authors || "").split(/[,;、]/)[0].trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return words.length ? words[words.length - 1].replace(/\.$/, "") : "";
+  };
   const byKey = new Map(), byTitle = new Map(), out = [];
   for(const it of items){
     const tk = normTitle(it.title);
@@ -201,9 +268,9 @@ async function main(){
 
   out.sort((a, b) => String(b.date).localeCompare(String(a.date)));
   /* 名额分配：arXiv 单独留 100 个位置，否则会被期刊条目挤掉 */
-  const arxivOnly = out.filter(it => it.src === "openalex");
-  const rest = out.filter(it => it.src !== "openalex");
-  const keepArxiv = arxivOnly.slice(0, 100);
+  const arxivOnly = out.filter(it => it.src === "openalex" || it.src === "arxiv");
+  const rest = out.filter(it => it.src !== "openalex" && it.src !== "arxiv");
+  const keepArxiv = arxivOnly.slice(0, 200);
   const final = [...keepArxiv, ...rest.slice(0, Math.max(0, MAX_ITEMS - keepArxiv.length))]
     .sort((a, b) => String(b.date).localeCompare(String(a.date)))
     .slice(0, MAX_ITEMS);
