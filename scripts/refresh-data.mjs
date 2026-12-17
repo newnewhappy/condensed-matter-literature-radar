@@ -111,6 +111,7 @@ function crossrefItem(it){
     title: tidy((it.title || [])[0]) || "(无标题)",
     authors: fmtAuthors((it.author || []).map(a => a.family || a.name || "")),
     journal: tidy((it["container-title"] || [])[0] || ""),
+    issn: String((it.ISSN && it.ISSN[0]) || "").toLowerCase(),
     date
   };
 }
@@ -128,6 +129,7 @@ function openAlexItem(w){
     title: tidy(w.title) || "(无标题)",
     authors: fmtAuthors((w.authorships || []).map(a => a.author && a.author.display_name)),
     journal: tidy(src.display_name || "arXiv"),
+    issn: String((src.issn && src.issn[0]) || (src.display_name === "arXiv" ? "2331-8422" : "")).toLowerCase(),
     date: w.publication_date || "",
     ...(abs ? { abstract: abs.slice(0, MAX_ABS) } : {})
   };
@@ -167,6 +169,7 @@ function parseArxivFeed(xml){
       title: tidy(tagText(block, "title")) || "(无标题)",
       authors: fmtAuthors(authors),
       journal: "arXiv",
+      issn: "2331-8422",
       date: tagText(block, "published").slice(0, 10),
       ...(abs ? { abstract: abs.slice(0, MAX_ABS) } : {})
     });
