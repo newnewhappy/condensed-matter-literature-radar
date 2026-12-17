@@ -1,4 +1,4 @@
-const CACHE_NAME = "litRadar-v26";
+const CACHE_NAME = "litRadar-v27";
 const assets = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png", "./icon-180.png"];
 
 self.addEventListener("install", event=>{
