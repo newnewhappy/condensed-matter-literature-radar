@@ -953,6 +953,20 @@ function toast(msg){
   toast._t = setTimeout(()=>el.classList.remove("show"), 1900);
 }
 
+/* arXiv 条目：新论文的 10.48550/arXiv.xxxx DOI 在 doi.org 上常常还没解析（404），
+   「原文」直接指到 arxiv.org/abs/xxxx，保证点得开 */
+function arxivIdOf(it){
+  const d = String((it && (it.doi || it.key)) || "");
+  const m = /^10\.48550\/arxiv\.([a-z0-9.\/-]+)$/i.exec(d);
+  if(m) return m[1].toLowerCase();
+  return "";
+}
+function origUrl(it){
+  const id = arxivIdOf(it);
+  if(id) return "https://arxiv.org/abs/" + id;
+  return it && it.doi ? "https://doi.org/" + it.doi : "#";
+}
+
 /* ============ 关键词 / 同义词 ============ */
 function termsFor(kw){
   const k = kw.toLowerCase().trim();
@@ -1519,7 +1533,7 @@ function cardHtml(item){
       '<div class="abs-body"' + (open ? "" : " hidden") + ">" + (open ? (none ? escapeHtml(absText) : highlightAbs(absText)) : "") + "</div>" +
       tagRow +
       '<div class="actions">' +
-        '<a class="btn" href="' + (item.doi ? "https://doi.org/" + item.doi : "#") + '" target="_blank" rel="noopener">原文 ↗</a>' +
+        '<a class="btn" href="' + origUrl(item) + '" target="_blank" rel="noopener">原文 ↗</a>' +
         '<button class="btn act-copy" type="button">复制题录</button>' +
         '<button class="btn star' + (starred ? " on" : "") + ' act-fav" type="button">' + (starred ? "★ 已收藏" : "☆ 收藏") + "</button>" +
         '<button class="btn act-share" type="button">转发</button>' +
@@ -2213,7 +2227,7 @@ function shareTextFor(items){
   const body = items.map((it, i) => {
     const lines = [(i + 1) + ". 【" + journalShort(it.journal) + "】" + (it.title || "").trim() + "（" + it.date + "）"];
     if(it.authors) lines.push("   " + it.authors);
-    if(it.doi) lines.push("   https://doi.org/" + it.doi);
+    if(it.doi || arxivIdOf(it)) lines.push("   " + origUrl(it));
     return lines.join("\n");
   }).join("\n\n");
   return head + "\n\n" + body;
@@ -2751,7 +2765,7 @@ async function exportReadList(){
     const k = favKey(it);
     if(seen.has(k) || !isRead(it)) return;
     seen.add(k);
-    const link = it.doi ? "https://doi.org/" + it.doi : "";
+    const link = (it.doi || arxivIdOf(it)) ? origUrl(it) : "";
     rows.push("- " + (it.date ? it.date + " · " : "") + (it.journal ? it.journal + " · " : "") +
       it.title + (link ? " — " + link : "") +
       (tag === "fav" ? " 〔收藏〕" : ""));
@@ -2945,7 +2959,7 @@ $("list").addEventListener("click", async e=>{
   }
 
   if(e.target.closest(".act-share")){
-    const link = item.doi ? "https://doi.org/" + item.doi : "";
+    const link = (item.doi || arxivIdOf(item)) ? origUrl(item) : "";
     const text = item.title + (link ? "\n" + link : "");
     if(navigator.share){
       try{ await navigator.share({ title:item.title, text:text, url:link || undefined }); }catch(err){}
