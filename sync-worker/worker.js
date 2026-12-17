@@ -11,6 +11,9 @@
  *                                    baseV 与服务器当前版本一致 -> 200 { v, updatedAt }
  *                                    baseV 不一致 -> 409 { v, blob, updatedAt }（客户端合并后重试）
  *   DELETE /v1/s/<code>            -> 清空这个同步码下的数据
+ *   GET    /arxiv?q=<query>&start=<n>&max=<n>
+ *                                  -> 代理 arXiv API（export.arxiv.org 不返回 CORS 头，浏览器不能直连），
+ *                                     解析 Atom 成精简 JSON 并按 query 缓存 15 分钟，避免撞 arXiv 的 3 秒限流
  *   OPTIONS 任意路径               -> CORS 预检
  *
  * 部署（当前线上用的方式）：Cloudflare Pages 项目 `litradar-sync-cn`，
@@ -34,6 +37,114 @@ function json(obj, status){
   });
 }
 
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const ARXIV_API = "https://export.arxiv.org/api/query";
+const ARXIV_TTL = 900;          /* 秒：同一查询 15 分钟内不再打 arXiv */
+const ARXIV_MAX = 200;          /* 每页上限，arXiv 对这个量级响应稳定 */
+
+function decodeXml(s){
+  return String(s || "")
+    .replace(/&#x([0-9a-fA-F]+);/g, (m, h) => { try{ return String.fromCodePoint(parseInt(h, 16)); }catch(e){ return m; } })
+    .replace(/&#(\d+);/g, (m, d) => { try{ return String.fromCodePoint(+d); }catch(e){ return m; } })
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'").replace(/&amp;/g, "&");
+}
+
+function tagText(block, tag){
+  const m = new RegExp("<" + tag.replace(":", "\\:") + "(?:\\s[^>]*)?>([\\s\\S]*?)</" + tag.replace(":", "\\:") + ">").exec(block);
+  return m ? decodeXml(m[1]).replace(/\s+/g, " ").trim() : "";
+}
+
+/* arXiv 的 Atom 响应 → 页面需要的精简字段（不要全部字段，省流量） */
+function parseArxivFeed(xml){
+  const totalM = /<opensearch:totalResults[^>]*>(\d+)</.exec(xml);
+  const total = totalM ? parseInt(totalM[1], 10) : 0;
+  const items = [];
+  String(xml).split(/<entry(?:\s[^>]*)?>/).slice(1).forEach(block=>{
+    const rawId = tagText(block, "id");
+    const idM = /\/abs\/([^\/?#]+)/.exec(rawId);
+    if(!idM) return;                                   /* 报错条目没有 /abs/，跳过 */
+    const authors = [];
+    const re = /<author>\s*<name>([\s\S]*?)<\/name>\s*<\/author>/g;
+    let mm;
+    while((mm = re.exec(block))) authors.push(decodeXml(mm[1]).replace(/\s+/g, " ").trim());
+    const catM = /<arxiv:primary_category[^>]*\bterm="([^"]+)"/.exec(block);
+    items.push({
+      arxivId: idM[1].replace(/v\d+$/i, ""),
+      title: tagText(block, "title"),
+      authors: authors,
+      date: tagText(block, "published").slice(0, 10),
+      abstract: tagText(block, "summary"),
+      doi: tagText(block, "arxiv:doi"),
+      category: catM ? catM[1] : ""
+    });
+  });
+  return { total: total, count: items.length, items: items };
+}
+
+async function sha256hex(s){
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function arxivHandler(url, env){
+  const q = url.searchParams.get("q") || "";
+  if(q.length < 3 || q.length > 1800) return json({ error: "bad_query" }, 400);
+  const start = Math.max(0, Math.min(2000, parseInt(url.searchParams.get("start") || "0", 10) || 0));
+  const max = Math.max(1, Math.min(ARXIV_MAX, parseInt(url.searchParams.get("max") || "100", 10) || 100));
+  if(!env || !env.SYNC) return json({ error: "kv_not_bound" }, 500);
+
+  const key = "ax:" + await sha256hex(start + "|" + max + "|" + q);
+  const cached = await env.SYNC.get(key);
+  if(cached){
+    return new Response(cached, {
+      status: 200,
+      headers: Object.assign({
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "x-arxiv-cache": "hit"
+      }, CORS)
+    });
+  }
+
+  const upstream = ARXIV_API + "?search_query=" + encodeURIComponent(q) +
+    "&start=" + start + "&max_results=" + max +
+    "&sortBy=submittedDate&sortOrder=descending";
+  let res = null, lastStatus = 0;
+  for(let attempt = 0; attempt < 4; attempt++){
+    try{
+      res = await fetch(upstream, {
+        headers: {
+          "user-agent": "literature-radar/1.0 (+https://newnewhappy.github.io/condensed-matter-literature-radar/)",
+          "accept": "application/atom+xml"
+        }
+      });
+      lastStatus = res.status;
+    }catch(e){
+      res = null; lastStatus = 0;
+    }
+    if(res && lastStatus === 200) break;
+    if(res && lastStatus !== 429 && lastStatus < 500) break;   /* 4xx 重试也没用 */
+    res = null;
+    await sleep(2500 * (attempt + 1));
+  }
+  if(!res || lastStatus !== 200) return json({ error: "arxiv_unavailable", status: lastStatus }, 502);
+
+  const xml = await res.text();
+  const out = parseArxivFeed(xml);
+  const body = JSON.stringify(out);
+  try{ await env.SYNC.put(key, body, { expirationTtl: ARXIV_TTL }); }catch(e){}
+  return new Response(body, {
+    status: 200,
+    headers: Object.assign({
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "x-arxiv-cache": "miss"
+    }, CORS)
+  });
+}
+
 /* 同步码：8~64 位的字母数字（客户端用大写 base32 分组，如 K7M2-QP4X-...） */
 const CODE_RE = /^[A-Za-z0-9_-]{8,64}$/;
 /* 密文上限：正常同步包 30~80KB，留足余量又不至于被人塞爆 KV */
@@ -44,6 +155,7 @@ export default {
     if(req.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
 
     const url = new URL(req.url);
+    if(req.method === "GET" && url.pathname === "/arxiv") return arxivHandler(url, env);
     const m = /^\/v1\/s\/([^\/]+)$/.exec(url.pathname);
     if(!m) return json({ error: "not_found" }, 404);
 
