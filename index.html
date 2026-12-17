@@ -771,9 +771,12 @@ function favList(){
 }
 
 function savePrefs(){
-  localStorage.setItem(K.prefs, JSON.stringify(prefs));
-  localStorage.setItem(K.fav, JSON.stringify(fav));
-  localStorage.setItem(K.del, JSON.stringify([...del]));
+  /* 本地存储写满（收藏里带摘要时可能发生）不能让抓取流程中断 */
+  try{
+    localStorage.setItem(K.prefs, JSON.stringify(prefs));
+    localStorage.setItem(K.fav, JSON.stringify(fav));
+    localStorage.setItem(K.del, JSON.stringify([...del]));
+  }catch(e){}
   scheduleSync();
 }
 
@@ -967,17 +970,26 @@ function highlightAbs(text){
 }
 
 /* ============ 网络 ============ */
-async function jsonFetch(url, label, tries){
+async function jsonFetch(url, label, tries, timeoutMs){
   tries = tries || 3;
+  timeoutMs = timeoutMs || 20000;
   let lastErr = null;
   for(let attempt = 0; attempt < tries; attempt++){
+    /* 手机信号差时 fetch 可能一挂就是几分钟，必须自己掐超时 */
+    const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(()=>{ try{ ctrl.abort(); }catch(e){} }, timeoutMs) : null;
+    const lastTry = attempt === tries - 1;
     try{
-      const res = await fetch(url, { cache:"no-store", headers:{ Accept:"application/json" } });
+      const res = await fetch(url, {
+        cache:"no-store",
+        headers:{ Accept:"application/json" },
+        signal: ctrl ? ctrl.signal : undefined
+      });
       if(res.ok) return await res.json();
       const status = res.status;
       if(status === 429 || status === 503 || status === 509 || status >= 500){
         lastErr = new Error((label||"") + " 被限流或服务繁忙（HTTP " + status + "）");
-        await sleep(attempt === 0 ? 2500 : 6000);
+        if(!lastTry) await sleep(attempt === 0 ? 2000 : 4000);
         continue;
       }
       let detail = "";
@@ -985,8 +997,13 @@ async function jsonFetch(url, label, tries){
       lastErr = new Error((label||"") + " 请求失败（HTTP " + status + "）" + (detail ? " " + detail : ""));
       if(status === 400 || status === 401 || status === 403 || status === 404) break;
     }catch(e){
-      lastErr = new Error((label||"") + " 网络异常：" + (e && e.message ? e.message : String(e)));
-      await sleep(1500 * (attempt + 1));
+      const timedOut = e && (e.name === "AbortError" || /abort/i.test(String(e.message || "")));
+      lastErr = new Error((label||"") + (timedOut
+        ? " 请求超时（" + Math.round(timeoutMs / 1000) + " 秒）"
+        : " 网络异常：" + (e && e.message ? e.message : String(e))));
+      if(!lastTry) await sleep(1500 * (attempt + 1));
+    }finally{
+      if(timer) clearTimeout(timer);
     }
   }
   throw lastErr || new Error((label||"") + " 请求失败");
@@ -1122,7 +1139,7 @@ async function fetchCrossrefPage(issns, fromStr, untilStr, cursor){
 
 /* arXiv 官方 API 不返回 CORS 头，浏览器不能直连 → 走自己在 Cloudflare Pages 上的 Worker 代理；
    代理不可用（没配同步服务/被墙/限流）时退回 OpenAlex（只看最新 200 条、无关键词过滤）。 */
-async function fetchArxiv(fromStr, untilStr){
+async function fetchArxiv(fromStr, untilStr, onPage){
   try{
     const base = syncBaseUrl();
     if(!base) throw new Error("没有配置服务地址");
@@ -1131,13 +1148,17 @@ async function fetchArxiv(fromStr, untilStr){
     let total = 0, start = 0;
     for(let page = 0; page < ARXIV_MAX_PAGES; page++){
       const url = base + "/arxiv?q=" + encodeURIComponent(q) + "&start=" + start + "&max=" + ARXIV_PAGE;
-      const d = await jsonFetch(url, "arXiv 服务", 3);
+      /* Worker 自己会重试上游；页面这边只试一次、15 秒超时，失败就尽快回退 OpenAlex */
+      const d = await jsonFetch(url, "arXiv 服务", 1, 15000);
       const rows = (d && Array.isArray(d.items)) ? d.items : [];
       if(d && Number.isFinite(+d.total)) total = +d.total;
-      rows.forEach(w=>{ const it = toArxivItem(w); if(it) all.push(it); });
+      const pageItems = [];
+      rows.forEach(w=>{ const it = toArxivItem(w); if(it){ all.push(it); pageItems.push(it); } });
+      /* 每翻完一页就把这批条目交给页面先显示，不用等全部翻完 */
+      if(onPage && pageItems.length) onPage(pageItems, { total: total, loaded: all.length });
       start += rows.length;
       if(!rows.length || rows.length < ARXIV_PAGE || start >= total) break;
-      await sleep(3000);   /* 翻页别把 arXiv 的 3 秒限流撞出来 */
+      if(page < ARXIV_MAX_PAGES - 1) await sleep(3000);   /* 翻页别把 arXiv 的 3 秒限流撞出来 */
     }
     if(total > all.length && all.length && ARXIV_MAX_PAGES >= 6){
       /* 超过 1200 条时只取最新一批，至少让页面知道截断了 */
@@ -1147,8 +1168,11 @@ async function fetchArxiv(fromStr, untilStr){
     }
     return all;
   }catch(e){
-    const d = await jsonFetch(buildArxivUrl(fromStr), "arXiv(OpenAlex)");
-    return ((d && d.results) || []).map(toOpenAlexItem).filter(Boolean);
+    state.arxivTruncated = 0;
+    const d = await jsonFetch(buildArxivUrl(fromStr), "arXiv(OpenAlex)", 2, 15000);
+    const items = ((d && d.results) || []).map(toOpenAlexItem).filter(Boolean);
+    if(onPage && items.length) onPage(items, { total: items.length, loaded: items.length, fallback: true });
+    return items;
   }
 }
 
@@ -1735,127 +1759,157 @@ async function runFetch(){
   const btn = $("refreshBtn");
   btn.disabled = true;
   $("refreshIcon").classList.add("spin");
-  setStatus(mode === "inc"
+  const modeLabel = mode === "inc"
     ? "正在检查更新（" + from + " 之后）…"
     : mode === "gap"
       ? "正在补抓 " + from + " ~ " + until + " 的文献…"
-      : "正在抓取最近 " + prefs.days + " 天的文献…");
-
-  const prevItems = state.items.slice();
+      : "正在抓取最近 " + prefs.days + " 天的文献…";
   const errors = [];
-  let incoming = [];
-  let cr = null;
-  const tasks = [];
+  let cr = null, crGot = 0, crDone = !issns.length;
+  let axDone = !useArxiv, axGot = 0, axTotal = 0;
+  let gotAny = false, added = 0;
+  const beforeKeys = new Set(state.items.map(favKey));
 
-  if(issns.length){
-    tasks.push(fetchCrossrefPage(issns, from, until, "*").then(r=>{
-      cr = r;
-      incoming = incoming.concat(r.items);
-    }).catch(e => errors.push("Crossref：" + e.message)));
-  }
-  if(useArxiv){
-    /* arXiv 端不留空档：gap/full 都抓整个时间窗（inc 也抓整窗），否则旧条目会漏 */
-    tasks.push(fetchArxiv(winFrom, mode === "gap" ? until : null).then(items=>{
-      incoming = incoming.concat(items);
-    }).catch(e => errors.push("arXiv：" + e.message)));
-  }
+  const progress = ()=>{
+    const bits = [];
+    if(issns.length) bits.push(crDone ? "Crossref " + crGot + " 条" : "Crossref 抓取中…");
+    if(useArxiv) bits.push(axDone
+      ? "arXiv " + axGot + " 条"
+      : (axGot ? "arXiv 已取 " + axGot + (axTotal ? " / " + axTotal : "") + " 条，继续翻页…" : "arXiv 抓取中…"));
+    setStatus(modeLabel + (bits.length ? " · " + bits.join(" · ") : ""));
+  };
+  setStatus(modeLabel);
 
-  await Promise.all(tasks);
+  /* 每拿到一批（Crossref 一整页 / arXiv 每一页）就并进来先给用户看 */
+  const absorb = list => {
+    if(!list || !list.length) return 0;
+    const n = mergeIntoItems(list);
+    added += n;
+    gotAny = true;
+    state.chipsSig = "";
+    state.source = "live";
+    renderList();
+    return n;
+  };
 
-  /* 全军覆没时不要把用户原来的列表清掉 */
-  if(!incoming.length && errors.length){
+  try{
+    const tasks = [];
+    if(issns.length){
+      tasks.push(fetchCrossrefPage(issns, from, until, "*").then(r=>{
+        cr = r; crGot = r.items.length; crDone = true;
+        absorb(r.items);
+        progress();
+      }).catch(e=>{ errors.push("Crossref：" + e.message); crDone = true; progress(); }));
+    }
+    if(useArxiv){
+      /* arXiv 端不留空档：gap/full 都抓整个时间窗（inc 也抓整窗），否则旧条目会漏 */
+      tasks.push(fetchArxiv(winFrom, mode === "gap" ? until : null, (pageItems, info)=>{
+        axGot += pageItems.length;
+        if(info && info.total) axTotal = Math.max(axTotal, info.total);
+        absorb(pageItems);
+        progress();
+      }).then(items=>{
+        axDone = true; axGot = axGot || items.length; progress();
+      }).catch(e=>{ errors.push("arXiv：" + e.message); axDone = true; progress(); }));
+    }
+
+    await Promise.all(tasks);
+
+    /* 全军覆没时不要把用户原来的列表清掉 */
+    if(errors.length && !gotAny){
+      renderList();
+      setError(errors.join("；"), state.items.length
+        ? "这次一条也没抓到，已保留上次的 " + state.items.length + " 条结果"
+        : "");
+      return;
+    }
+
+    state.source = "live";
+    /* 「本次新增」= 这次第一次见到的条目。第一次使用时不算，免得满屏都标「新」 */
+    const hadSeen = Object.keys(seenMap).length > 0;
+    freshKeys = new Set();
+    const seenNow = Date.now();
+    state.items.forEach(it => {
+      const k = favKey(it);
+      if(hadSeen && !beforeKeys.has(k) && !seenMap[k] && !seenMap[it.key]) freshKeys.add(it.key);
+      seenMap[k] = seenNow; seenMap[it.key] = seenNow;
+    });
+    saveSeen();
+
+    /* 摘要补齐：这一步决定了「命中」是不是只看标题 */
+    if(state.items.length && issns.length){
+      setStatus("正在核对摘要（决定命中判定）…");
+      state.absCount = await enrichAbstracts(issns, from, until);
+    }else{
+      state.absCount = state.items.filter(it => it.abstract).length;
+    }
+
+    /* 旧版收藏只存了 DOI/key，这次抓到同一条就补全快照 */
+    let upgraded = 0;
+    state.items.forEach(it=>{
+      const k = favKey(it);
+      if(fav[k] && fav[k].legacy){ fav[k] = snapshot(it); upgraded++; }
+    });
+    if(upgraded) savePrefs();
+
+    /* 覆盖范围 & 翻页游标 */
+    if((mode === "full" || mode === "gap") && (cr || !issns.length)) state.covFrom = winFrom;
+    if(!state.covFrom && (cr || !issns.length)) state.covFrom = winFrom;
+    state.covKey = covKey;
+    if(cr){
+      state.crCursor = cr.next || null;
+      state.crTotal = cr.total || 0;
+      state.crLoaded = cr.items.length;
+      state.crRange = { from: from, until: until };
+      if(!cr.items.length || !cr.next) state.crLoaded = state.crTotal;
+    }else{
+      state.crCursor = null;
+    }
+    state.arxivCount = state.items.filter(it => it.src === "openalex" || it.src === "arxiv").length;
+
+    prefs.last = {
+      ts: Date.now(),
+      fetched: state.items.length,
+      total: state.crTotal,
+      arxiv: state.arxivCount
+    };
+    savePrefs();
+
+    renderList();
+    saveCache();
+    const parts = [];
+    if(cr) parts.push("Crossref " + Math.min(state.crLoaded, state.crTotal) + "/" + state.crTotal + " 条");
+    if(useArxiv) parts.push("arXiv " + state.arxivCount + " 条" +
+      (state.arxivTruncated
+        ? "（查询命中 " + state.arxivTruncated + " 条，只取最新 " + (ARXIV_PAGE * ARXIV_MAX_PAGES) + " 条）"
+        : ""));
+    if(state.absCount) parts.push("摘要 " + state.absCount + " 条");
+    let lead = "";
+    if(mode === "inc"){
+      lead = added
+        ? "检查完毕：新增 " + added + " 条 · 共缓存 " + state.items.length + " 条"
+        : "已是最新，没有新条目 · 共缓存 " + state.items.length + " 条";
+    }
+    if(errors.length){
+      setError(errors.join("；"), state.items.length ? parts.join(" · ") : "");
+    }else{
+      setStatus((lead ? escapeHtml(lead) + (parts.length ? " · " : "") : "") + escapeHtml(parts.join(" · ")));
+    }
+  }catch(e){
+    renderList();
+    setError("抓取中断：" + (e && e.message ? e.message : String(e)), state.items.length
+      ? "已保留已显示的 " + state.items.length + " 条结果"
+      : "");
+  }finally{
     state.fetching = false;
     btn.disabled = false;
     $("refreshIcon").classList.remove("spin");
-    renderList();
-    setError(errors.join("；"), prevItems.length
-      ? "这次一条也没抓到，已保留上次的 " + prevItems.length + " 条结果"
-      : "");
-    return;
-  }
-
-  /* 合并：已有条目原样保留，新条目并进来，列表从头到尾不清空 */
-  const beforeKeys = new Set(state.items.map(favKey));
-  const added = mergeIntoItems(incoming);
-  state.chipsSig = "";
-
-  /* 「本次新增」= 这次第一次见到的条目。第一次使用时不算，免得满屏都标「新」 */
-  const hadSeen = Object.keys(seenMap).length > 0;
-  freshKeys = new Set();
-  const seenNow = Date.now();
-  state.items.forEach(it => {
-    const k = favKey(it);
-    if(hadSeen && !beforeKeys.has(k) && !seenMap[k] && !seenMap[it.key]) freshKeys.add(it.key);
-    seenMap[k] = seenNow; seenMap[it.key] = seenNow;
-  });
-  saveSeen();
-  state.source = "live";
-
-  /* 摘要补齐：这一步决定了「命中」是不是只看标题 */
-  if(state.items.length && issns.length){
-    setStatus("正在核对摘要（决定命中判定）…");
-    state.absCount = await enrichAbstracts(issns, from, until);
-  }
-
-  /* 旧版收藏只存了 DOI/key，这次抓到同一条就补全快照 */
-  let upgraded = 0;
-  state.items.forEach(it=>{
-    const k = favKey(it);
-    if(fav[k] && fav[k].legacy){ fav[k] = snapshot(it); upgraded++; }
-  });
-  if(upgraded) savePrefs();
-
-  /* 覆盖范围 & 翻页游标 */
-  if((mode === "full" || mode === "gap") && (cr || !issns.length)) state.covFrom = winFrom;
-  if(!state.covFrom && (cr || !issns.length)) state.covFrom = winFrom;
-  state.covKey = covKey;
-  if(cr){
-    state.crCursor = cr.next || null;
-    state.crTotal = cr.total || 0;
-    state.crLoaded = cr.items.length;
-    state.crRange = { from: from, until: until };
-    if(!cr.items.length || !cr.next) state.crLoaded = state.crTotal;
-  }else{
-    state.crCursor = null;
-  }
-  state.arxivCount = state.items.filter(it => it.src === "openalex" || it.src === "arxiv").length;
-
-  prefs.last = {
-    ts: Date.now(),
-    fetched: state.items.length,
-    total: state.crTotal,
-    arxiv: state.arxivCount
-  };
-  savePrefs();
-
-  state.fetching = false;
-  btn.disabled = false;
-  $("refreshIcon").classList.remove("spin");
-
-  renderList();
-  saveCache();
-  const parts = [];
-  if(cr) parts.push("Crossref " + Math.min(state.crLoaded, state.crTotal) + "/" + state.crTotal + " 条");
-  if(useArxiv) parts.push("arXiv " + state.arxivCount + " 条" +
-    (state.arxivTruncated
-      ? "（查询命中 " + state.arxivTruncated + " 条，只取最新 " + (ARXIV_PAGE * ARXIV_MAX_PAGES) + " 条）"
-      : ""));
-  if(state.absCount) parts.push("摘要 " + state.absCount + " 条");
-  let lead = "";
-  if(mode === "inc"){
-    lead = added
-      ? "检查完毕：新增 " + added + " 条 · 共缓存 " + state.items.length + " 条"
-      : "已是最新，没有新条目 · 共缓存 " + state.items.length + " 条";
-  }
-  if(errors.length){
-    setError(errors.join("；"), state.items.length ? parts.join(" · ") : "");
-  }else{
-    setStatus((lead ? escapeHtml(lead) + (parts.length ? " · " : "") : "") + escapeHtml(parts.join(" · ")));
   }
 }
 
 /* 手机上最容易出现「一打开还是几天前的数据」：打开或切回前台时，
    距上次抓取超过 1 小时就自动抓一次（已有缓存时走增量，只查新条目） */
+let lastAutoTry = 0;
 function maybeAutoRefresh(){
   if(state.fetching) return;
   if(navigator.onLine === false) return;
@@ -1864,6 +1918,9 @@ function maybeAutoRefresh(){
   if(!selectedIssns().length && !useArxiv) return;
   const last = prefs.last && prefs.last.ts ? prefs.last.ts : 0;
   if(last && Date.now() - last < AUTO_REFRESH_MS) return;
+  /* 刚自动试过（哪怕失败了）5 分钟内别再重复抓，免得每次切回前台都卡在「正在更新」 */
+  if(Date.now() - lastAutoTry < 5 * 60 * 1000) return;
+  lastAutoTry = Date.now();
   runFetch();
 }
 
