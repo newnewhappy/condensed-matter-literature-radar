@@ -479,7 +479,10 @@ const THEMES = [
 const THEME_BG = {};
 THEMES.forEach(t => { THEME_BG[t.id] = t.bg; });
 const PAGE_SIZE = 100;
-const ARXIV_LIMIT = 60;
+const ARXIV_LIMIT = 200;
+const ARXIV_PAGE = 200;          /* arXiv 每页条数（经 Worker 代理分页，最多 ARXIV_MAX_PAGES 页） */
+const ARXIV_MAX_PAGES = 6;
+const AUTO_REFRESH_MS = 60 * 60 * 1000;   /* 距上次抓取超过 1 小时，下次打开/切回前台自动抓一次 */
 const DAY = 86400000;
 const STALE_MS = 12 * 3600 * 1000;
 /* 部署 Cloudflare Worker 后把地址填在这里（见 sync-worker/README.md），页面就不用每个人再填一次 */
@@ -750,7 +753,7 @@ function setTags(it, tags){
 }
 
 const state = {
-  items:[], crTotal:0, crLoaded:0, arxivCount:0, fetching:false, hits:0, tab:"all",
+  items:[], crTotal:0, crLoaded:0, arxivCount:0, arxivTruncated:0, fetching:false, hits:0, tab:"all",
   q:"", unread:false, newOnly:false, tag:"", source:"",
   select:false, sel:new Set(),
   covFrom:"", covKey:"", crCursor:null, crRange:null, chipsSig:""
@@ -1010,6 +1013,31 @@ function buildArxivUrl(fromStr){
     "&select=id,doi,title,publication_date,authorships,primary_location,abstract_inverted_index";
 }
 
+/* arXiv 官方 API 的查询串：凝聚态全部子类 + 提交日期窗口 + 当前关键词（同义词展开）。
+   arXiv 的 all: 同时搜标题/摘要/作者，本地还会用 chipsFor 再筛一遍；短语要加引号，
+   OR/AND 必须大写，日期用 YYYYMMDDHHMM 格式。 */
+function arxivWindowQuery(fromStr, untilStr){
+  const compact = s => String(s || "").replace(/-/g, "");
+  const from = compact(fromStr || dayStart(prefs.days));
+  const until = compact(untilStr || todayStr());
+  const range = "cat:cond-mat.* AND submittedDate:[" + from + "0000 TO " + until + "2359]";
+  const groups = prefs.kws.map(kw=>{
+    const ors = [];
+    termsFor(kw).forEach(t=>{
+      const term = String(t || "").toLowerCase().trim()
+        .replace(/[\u2013\u2014]/g, "-")
+        .replace(/["'\\\\]/g, " ")
+        .replace(/\s+/g, " ").trim();
+      if(!term) return;
+      const piece = /\s/.test(term) ? 'all:"' + term + '"' : "all:" + term;
+      if(ors.indexOf(piece) < 0) ors.push(piece);
+    });
+    return ors.length ? "(" + ors.join(" OR ") + ")" : "";
+  }).filter(Boolean);
+  if(!groups.length) return range;
+  return range + " AND (" + groups.join(prefs.all ? " AND " : " OR ") + ")";
+}
+
 function toCrossrefItem(it){
   if(!it) return null;
   const doi = String(it.DOI || "").toLowerCase();
@@ -1055,6 +1083,26 @@ function toOpenAlexItem(w){
   };
 }
 
+/* arXiv 官方 API 的条目（Worker 解析 Atom 后转成的 JSON） */
+function toArxivItem(w){
+  if(!w || !w.arxivId) return null;
+  const id = String(w.arxivId).replace(/v\d+$/i, "");
+  const jdoi = String(w.doi || "").toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//i, "");
+  const doi = jdoi || ("10.48550/arxiv." + id);
+  return {
+    key: doi,
+    doi: doi,
+    oaId: "",
+    src: "arxiv",
+    issn: "2331-8422",
+    title: tidy(w.title) || "(无标题)",
+    authors: fmtAuthors(w.authors || []),
+    journal: "arXiv",
+    date: String(w.date || "").slice(0, 10),
+    abstract: w.abstract ? tidy(w.abstract) : undefined
+  };
+}
+
 function invertToText(inv){
   if(!inv) return "";
   const words = [];
@@ -1072,9 +1120,36 @@ async function fetchCrossrefPage(issns, fromStr, untilStr, cursor){
   };
 }
 
-async function fetchArxiv(fromStr){
-  const d = await jsonFetch(buildArxivUrl(fromStr), "arXiv(OpenAlex)");
-  return ((d && d.results) || []).map(toOpenAlexItem).filter(Boolean);
+/* arXiv 官方 API 不返回 CORS 头，浏览器不能直连 → 走自己在 Cloudflare Pages 上的 Worker 代理；
+   代理不可用（没配同步服务/被墙/限流）时退回 OpenAlex（只看最新 200 条、无关键词过滤）。 */
+async function fetchArxiv(fromStr, untilStr){
+  try{
+    const base = syncBaseUrl();
+    if(!base) throw new Error("没有配置服务地址");
+    const q = arxivWindowQuery(fromStr, untilStr);
+    const all = [];
+    let total = 0, start = 0;
+    for(let page = 0; page < ARXIV_MAX_PAGES; page++){
+      const url = base + "/arxiv?q=" + encodeURIComponent(q) + "&start=" + start + "&max=" + ARXIV_PAGE;
+      const d = await jsonFetch(url, "arXiv 服务", 3);
+      const rows = (d && Array.isArray(d.items)) ? d.items : [];
+      if(d && Number.isFinite(+d.total)) total = +d.total;
+      rows.forEach(w=>{ const it = toArxivItem(w); if(it) all.push(it); });
+      start += rows.length;
+      if(!rows.length || rows.length < ARXIV_PAGE || start >= total) break;
+      await sleep(3000);   /* 翻页别把 arXiv 的 3 秒限流撞出来 */
+    }
+    if(total > all.length && all.length && ARXIV_MAX_PAGES >= 6){
+      /* 超过 1200 条时只取最新一批，至少让页面知道截断了 */
+      state.arxivTruncated = total;
+    }else{
+      state.arxivTruncated = 0;
+    }
+    return all;
+  }catch(e){
+    const d = await jsonFetch(buildArxivUrl(fromStr), "arXiv(OpenAlex)");
+    return ((d && d.results) || []).map(toOpenAlexItem).filter(Boolean);
+  }
 }
 
 /* Crossref 的摘要覆盖率只有两成多（APS 系基本为 0），改用 OpenAlex 按 ISSN 批量补齐。
@@ -1156,10 +1231,13 @@ function normTitle(t){
 }
 function firstSurname(it){
   const a = String(it.authors || "").split(/[,;、]/)[0] || "";
-  return a.trim().toLowerCase();
+  /* Crossref 只给姓（"Misawa"），OpenAlex / arXiv 给全名（"Takahiro Misawa"）：
+     统一取最后一个词，跨源去重靠「标题 + 第一作者姓」才能对上 */
+  const words = a.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return words.length ? words[words.length - 1].replace(/\.$/, "") : "";
 }
 function isPreprint(it){
-  return /arxiv/i.test(it.journal || "") || it.src === "openalex";
+  return /arxiv/i.test(it.journal || "") || it.src === "openalex" || it.src === "arxiv";
 }
 function mergeItems(a, b){
   if(!a.doi && b.doi) a.doi = b.doi;
@@ -1676,7 +1754,8 @@ async function runFetch(){
     }).catch(e => errors.push("Crossref：" + e.message)));
   }
   if(useArxiv){
-    tasks.push(fetchArxiv(mode === "inc" ? from : winFrom).then(items=>{
+    /* arXiv 端不留空档：gap/full 都抓整个时间窗（inc 也抓整窗），否则旧条目会漏 */
+    tasks.push(fetchArxiv(winFrom, mode === "gap" ? until : null).then(items=>{
       incoming = incoming.concat(items);
     }).catch(e => errors.push("arXiv：" + e.message)));
   }
@@ -1739,7 +1818,7 @@ async function runFetch(){
   }else{
     state.crCursor = null;
   }
-  state.arxivCount = state.items.filter(it => it.src === "openalex").length;
+  state.arxivCount = state.items.filter(it => it.src === "openalex" || it.src === "arxiv").length;
 
   prefs.last = {
     ts: Date.now(),
@@ -1757,7 +1836,10 @@ async function runFetch(){
   saveCache();
   const parts = [];
   if(cr) parts.push("Crossref " + Math.min(state.crLoaded, state.crTotal) + "/" + state.crTotal + " 条");
-  if(useArxiv) parts.push("arXiv " + state.arxivCount + " 条");
+  if(useArxiv) parts.push("arXiv " + state.arxivCount + " 条" +
+    (state.arxivTruncated
+      ? "（查询命中 " + state.arxivTruncated + " 条，只取最新 " + (ARXIV_PAGE * ARXIV_MAX_PAGES) + " 条）"
+      : ""));
   if(state.absCount) parts.push("摘要 " + state.absCount + " 条");
   let lead = "";
   if(mode === "inc"){
@@ -1770,6 +1852,19 @@ async function runFetch(){
   }else{
     setStatus((lead ? escapeHtml(lead) + (parts.length ? " · " : "") : "") + escapeHtml(parts.join(" · ")));
   }
+}
+
+/* 手机上最容易出现「一打开还是几天前的数据」：打开或切回前台时，
+   距上次抓取超过 1 小时就自动抓一次（已有缓存时走增量，只查新条目） */
+function maybeAutoRefresh(){
+  if(state.fetching) return;
+  if(navigator.onLine === false) return;
+  if(!prefs.kws.length) return;
+  const useArxiv = prefs.sel.indexOf("arxiv") >= 0;
+  if(!selectedIssns().length && !useArxiv) return;
+  const last = prefs.last && prefs.last.ts ? prefs.last.ts : 0;
+  if(last && Date.now() - last < AUTO_REFRESH_MS) return;
+  runFetch();
 }
 
 async function loadMore(){
@@ -2378,7 +2473,7 @@ function initSyncUI(){
   updateSyncStatus();
   if(syncCodeNorm(prefs.syncCode).length >= 8 && syncBaseUrl()) scheduleSync(800);
 }
-document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) scheduleSync(400); });
+document.addEventListener("visibilitychange", ()=>{ if(!document.hidden){ scheduleSync(400); maybeAutoRefresh(); } });
 $("selectBtn").onclick = ()=> enterSelect(!state.select);
 $("selExit").onclick = ()=> enterSelect(false);
 $("selNone").onclick = ()=>{ state.sel.clear(); renderList(); };
@@ -2597,7 +2692,7 @@ async function loadPublishedData(){
       state.covFrom = "";
       state.covKey = covKeyNow();
     }
-    state.arxivCount = state.items.filter(it => it.src === "openalex").length;
+    state.arxivCount = state.items.filter(it => it.src === "openalex" || it.src === "arxiv").length;
     state.absCount = state.items.filter(it => it.abstract).length;
     state.source = "published";
 
@@ -2825,7 +2920,7 @@ function updateOnline(){
   box.classList.add("show");
 }
 window.addEventListener("online", updateOnline);
-window.addEventListener("online", ()=>{ scheduleSync(800); });
+window.addEventListener("online", ()=>{ scheduleSync(800); maybeAutoRefresh(); });
 window.addEventListener("offline", updateOnline);
 
 /* ============ 启动 ============ */
@@ -2838,7 +2933,7 @@ initSyncUI();
 setupInstallHint();
 updateOnline();
 if(cacheRestored) restoreScroll();
-loadPublishedData();
+loadPublishedData().finally(()=>{ maybeAutoRefresh(); });
 backfillLegacyFavs();
 if("serviceWorker" in navigator){
   navigator.serviceWorker.register("sw.js").catch(()=>{});
