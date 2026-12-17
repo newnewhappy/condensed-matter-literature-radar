@@ -846,9 +846,63 @@ function windowPool(){
   if(useArxiv) sel.add("2331-8422");
   return visibleItems().filter(it => {
     if(it.date && String(it.date) < from) return false;
-    if(it.issn && !sel.has(String(it.issn).toLowerCase())) return false;
+    /* 每条文献可能带多个 ISSN（印刷版/电子版），并且每日数据里不一定存了 issn；
+       所以既看 issn 也看刊名，只要有一个候选 ISSN 落在已选集合里就算命中 */
+    const own = issnSetFor(it);
+    if(own.size && !Array.from(own).some(x => sel.has(x))) return false;
     return true;
   });
+}
+
+/* 期刊名（Crossref container-title）→ 目录里的 ISSN 候选。
+   每日数据与旧缓存没有 issn 字段，这个映射保证「没选的刊不出现」。 */
+const NAME_ISSN_RULES = [
+  [/^physical review letters\b/i, "0031-9007"],
+  [/^physical review b\b/i, "2469-9950"],
+  [/^physical review x\b/i, "2160-3308"],
+  [/^physical review materials\b/i, "2475-9953"],
+  [/^physical review applied\b/i, "2331-7019"],
+  [/^physical review research\b/i, "2643-1564"],
+  [/^physical review a\b/i, "2469-9926"],
+  [/^applied physics letters\b/i, "0003-6951"],
+  [/^journal of applied physics\b/i, "0021-8979"],
+  [/^journal of magnetism and magnetic materials\b/i, "0304-8853"],
+  [/^nature physics\b/i, "1745-2473"],
+  [/^nature materials\b/i, "1476-1122"],
+  [/^nature nanotechnology\b/i, "1748-3387"],
+  [/^nature electronics\b/i, "2520-1131"],
+  [/^nature communications\b/i, "2041-1723"],
+  [/^nature chemistry\b/i, "1755-4330"],
+  [/^science$/i, "0036-8075"],
+  [/^nature$/i, "0028-0836"],
+  [/^proceedings of the national academy\b/i, "0027-8424"],
+  [/^npj spintronics\b/i, "2948-2119"],
+  [/^npj computational materials\b/i, "2057-3960"],
+  [/^advanced materials\b/i, "0935-9648"],
+  [/^nano letters\b/i, "1530-6984"],
+  [/^acs nano\b/i, "1936-0851"],
+  [/^2d materials\b/i, "2053-1583"],
+  [/^arxiv\b/i, "2331-8422"]
+];
+function normJournalName(s){
+  return String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+function issnSetFor(it){
+  const out = new Set();
+  const add = x => { if(x) out.add(String(x).toLowerCase()); };
+  if(it.issn) add(it.issn);
+  if(Array.isArray(it.issns)) it.issns.forEach(add);
+  const name = normJournalName(it.journal);
+  if(name){
+    let matched = false;
+    for(const c of (prefs.custom || [])){
+      if(normJournalName(c.name) === name){ (c.issns || []).forEach(add); matched = true; }
+    }
+    if(!matched){
+      for(const rx of NAME_ISSN_RULES) if(rx[0].test(name)) add(rx[1]);
+    }
+  }
+  return out;
 }
 
 /* 把新抓到的并进已有列表：同一条保留旧的（摘要、命中标签由后面重算），
@@ -2729,6 +2783,7 @@ async function loadPublishedData(){
 
     const items = d.items.map(it=>{
       const copy = Object.assign({}, it);
+      if(!copy.issn){ const s = issnSetFor(copy); if(s.size) copy.issn = s.values().next().value; }
       copy.chips = chipsFor(copy);
       copy.hitByAbs = copy.chips.length > 0 && termsInTitle(copy).length === 0;
       return copy;
