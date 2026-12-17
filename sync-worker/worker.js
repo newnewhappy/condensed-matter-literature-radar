@@ -112,22 +112,27 @@ async function arxivHandler(url, env){
     "&start=" + start + "&max_results=" + max +
     "&sortBy=submittedDate&sortOrder=descending";
   let res = null, lastStatus = 0;
-  for(let attempt = 0; attempt < 4; attempt++){
+  for(let attempt = 0; attempt < 2; attempt++){
+    const ctrl = new AbortController();
+    const timer = setTimeout(()=>{ try{ ctrl.abort(); }catch(e){} }, 15000);
     try{
       res = await fetch(upstream, {
         headers: {
           "user-agent": "literature-radar/1.0 (+https://newnewhappy.github.io/condensed-matter-literature-radar/)",
           "accept": "application/atom+xml"
-        }
+        },
+        signal: ctrl.signal
       });
       lastStatus = res.status;
     }catch(e){
       res = null; lastStatus = 0;
+    }finally{
+      clearTimeout(timer);
     }
     if(res && lastStatus === 200) break;
     if(res && lastStatus !== 429 && lastStatus < 500) break;   /* 4xx 重试也没用 */
     res = null;
-    await sleep(2500 * (attempt + 1));
+    if(attempt < 1) await sleep(1200);
   }
   if(!res || lastStatus !== 200) return json({ error: "arxiv_unavailable", status: lastStatus }, 502);
 
