@@ -1593,8 +1593,8 @@ function renderTagBar(){
 
 function renderList(){
   const favTab = state.tab === "fav";
-  /* 关键词变了就重算命中标签（本地缓存里存的是旧关键词的 chips） */
-  const sig = prefs.kws.join(" | ");
+  /* 关键词或同义词开关变了就重算命中标签（本地缓存里存的是旧关键词的 chips） */
+  const sig = prefs.kws.join(" | ") + "|syn=" + (prefs.syn ? 1 : 0);
   if(state.chipsSig !== sig){
     state.chipsSig = sig;
     state.items.forEach(it => {
@@ -1603,23 +1603,18 @@ function renderList(){
     });
   }
   const pool = favTab ? favList() : windowPool();
-  let shown;
+  /* 列表始终先按关键词命中过滤；「本次新增」「只看未读」等都只是它的子集，
+     否则新增视图里会混进不相关的检索结果。 */
+  let shown = favTab ? pool : pool.filter(isHit);
   hiddenByTitle = 0;
-  if(!favTab && state.newOnly){
-    /* 「本次新增」要展示这次第一次出现的全部条目，不再要求关键词命中：
-       否则新增里那些标题没命中、或摘要还没补到的条目就看不到，和页脚“新增 N”对不上。 */
-    shown = pool.filter(isFresh);
-  }else{
-    shown = favTab ? pool : pool.filter(isHit);
-    if(!favTab && prefs.titleOnly){
-      const kept = shown.filter(it => termsInTitle(it).length > 0);
-      hiddenByTitle = shown.length - kept.length;
-      shown = kept;
-    }
-    if(state.newOnly) shown = shown.filter(isFresh);
+  if(!favTab && prefs.titleOnly){
+    const kept = shown.filter(it => termsInTitle(it).length > 0);
+    hiddenByTitle = shown.length - kept.length;
+    shown = kept;
   }
   if(state.tag) shown = shown.filter(it => itemTags(it).indexOf(state.tag) >= 0);
   if(state.unread) shown = shown.filter(it => !isRead(it));
+  if(state.newOnly) shown = shown.filter(isFresh);
   if(state.q) shown = shown.filter(it => matchesQuery(it, state.q));
   shown = sortItems(shown);
   state.view = shown;
@@ -1635,7 +1630,7 @@ function renderList(){
   }else if(state.q){
     $("list").innerHTML = '<div class="empty">没有匹配「' + escapeHtml(state.q) + "」的条目<br>换个词试试，或者点搜索框右边的 ×</div>";
   }else if(state.newOnly){
-    $("list").innerHTML = '<div class="empty">这次抓取没有新增条目<br>关掉「本次新增」看全部</div>';
+    $("list").innerHTML = '<div class="empty">这次抓取没有新增的命中条目<br>关掉「本次新增」看全部</div>';
   }else if(state.unread){
     $("list").innerHTML = '<div class="empty">都读完了 🎉<br>关掉「只看未读」可以回看已读的条目</div>';
   }else if(hiddenByTitle){
@@ -1683,7 +1678,8 @@ function updateQMeta(){
 }
 
 function renderFoot(){
-  const fetched = windowPool().length;
+  const pool = windowPool();
+  const fetched = pool.length;
   const stale = !prefs.last || (Date.now() - prefs.last.ts > STALE_MS);
   let left;
   if(state.tab === "fav"){
@@ -1691,7 +1687,10 @@ function renderFoot(){
   }else if(state.items.length){
     const absOnly = visibleItems().filter(it => it.hitByAbs && termsInTitle(it).length === 0).length;
     const unreadN = visibleItems().filter(it => !isRead(it)).length;
-    const freshN = windowPool().filter(isFresh).length;
+    /* 只统计当前时间窗/期刊范围内、命中关键词的新条目，避免页脚说新增、
+       列表里却因不命中关键词而看不到。 */
+    const freshN = pool.filter(it => isHit(it) && isFresh(it) &&
+      (!prefs.titleOnly || termsInTitle(it).length > 0)).length;
     left = "命中 <b>" + state.hits + "</b> 篇" +
       (prefs.titleOnly && hiddenByTitle ? " · 已滤掉 <b>" + hiddenByTitle + "</b> 篇仅摘要" : (absOnly ? "（仅摘要 " + absOnly + "）" : "")) +
       " · 抓取 <b>" + fetched + "</b> 篇" +
