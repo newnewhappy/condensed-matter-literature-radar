@@ -756,7 +756,7 @@ const state = {
   items:[], crTotal:0, crLoaded:0, arxivCount:0, arxivTruncated:0, fetching:false, hits:0, tab:"all",
   q:"", unread:false, newOnly:false, tag:"", source:"",
   select:false, sel:new Set(),
-  covFrom:"", covKey:"", crCursor:null, crRange:null, chipsSig:""
+  covFrom:"", covKey:"", crCursor:null, crRange:null, chipsSig:"", arxivFallback:false
 };
 
 function favKey(it){ return it.doi || it.key; }
@@ -1208,6 +1208,7 @@ async function fetchCrossrefPage(issns, fromStr, untilStr, cursor){
 /* arXiv 官方 API 不返回 CORS 头，浏览器不能直连 → 走自己在 Cloudflare Pages 上的 Worker 代理；
    代理不可用（没配同步服务/被墙/限流）时退回 OpenAlex（只看最新 200 条、无关键词过滤）。 */
 async function fetchArxiv(fromStr, untilStr, onPage){
+  state.arxivFallback = false;
   try{
     const base = syncBaseUrl();
     if(!base) throw new Error("没有配置服务地址");
@@ -1216,8 +1217,8 @@ async function fetchArxiv(fromStr, untilStr, onPage){
     let total = 0, start = 0;
     for(let page = 0; page < ARXIV_MAX_PAGES; page++){
       const url = base + "/arxiv?q=" + encodeURIComponent(q) + "&start=" + start + "&max=" + ARXIV_PAGE;
-      /* Worker 自己会重试上游；页面这边只试一次、15 秒超时，失败就尽快回退 OpenAlex */
-      const d = await jsonFetch(url, "arXiv 服务", 1, 15000);
+      /* Worker 自己会重试上游；页面这边也再试一次，确实不通才回退 OpenAlex */
+      const d = await jsonFetch(url, "arXiv 服务", 2, 12000);
       const rows = (d && Array.isArray(d.items)) ? d.items : [];
       if(d && Number.isFinite(+d.total)) total = +d.total;
       const pageItems = [];
@@ -1237,6 +1238,7 @@ async function fetchArxiv(fromStr, untilStr, onPage){
     return all;
   }catch(e){
     state.arxivTruncated = 0;
+    state.arxivFallback = true;
     const d = await jsonFetch(buildArxivUrl(fromStr), "arXiv(OpenAlex)", 2, 15000);
     const items = ((d && d.results) || []).map(toOpenAlexItem).filter(Boolean);
     if(onPage && items.length) onPage(items, { total: items.length, loaded: items.length, fallback: true });
@@ -1601,16 +1603,23 @@ function renderList(){
     });
   }
   const pool = favTab ? favList() : windowPool();
-  let shown = favTab ? pool : pool.filter(isHit);
+  let shown;
   hiddenByTitle = 0;
-  if(!favTab && prefs.titleOnly){
-    const kept = shown.filter(it => termsInTitle(it).length > 0);
-    hiddenByTitle = shown.length - kept.length;
-    shown = kept;
+  if(!favTab && state.newOnly){
+    /* 「本次新增」要展示这次第一次出现的全部条目，不再要求关键词命中：
+       否则新增里那些标题没命中、或摘要还没补到的条目就看不到，和页脚“新增 N”对不上。 */
+    shown = pool.filter(isFresh);
+  }else{
+    shown = favTab ? pool : pool.filter(isHit);
+    if(!favTab && prefs.titleOnly){
+      const kept = shown.filter(it => termsInTitle(it).length > 0);
+      hiddenByTitle = shown.length - kept.length;
+      shown = kept;
+    }
+    if(state.newOnly) shown = shown.filter(isFresh);
   }
   if(state.tag) shown = shown.filter(it => itemTags(it).indexOf(state.tag) >= 0);
   if(state.unread) shown = shown.filter(it => !isRead(it));
-  if(state.newOnly) shown = shown.filter(isFresh);
   if(state.q) shown = shown.filter(it => matchesQuery(it, state.q));
   shown = sortItems(shown);
   state.view = shown;
@@ -1682,7 +1691,7 @@ function renderFoot(){
   }else if(state.items.length){
     const absOnly = visibleItems().filter(it => it.hitByAbs && termsInTitle(it).length === 0).length;
     const unreadN = visibleItems().filter(it => !isRead(it)).length;
-    const freshN = visibleItems().filter(isFresh).length;
+    const freshN = windowPool().filter(isFresh).length;
     left = "命中 <b>" + state.hits + "</b> 篇" +
       (prefs.titleOnly && hiddenByTitle ? " · 已滤掉 <b>" + hiddenByTitle + "</b> 篇仅摘要" : (absOnly ? "（仅摘要 " + absOnly + "）" : "")) +
       " · 抓取 <b>" + fetched + "</b> 篇" +
@@ -1952,6 +1961,7 @@ async function runFetch(){
         ? "（查询命中 " + state.arxivTruncated + " 条，只取最新 " + (ARXIV_PAGE * ARXIV_MAX_PAGES) + " 条）"
         : ""));
     if(state.absCount) parts.push("摘要 " + state.absCount + " 条");
+    if(state.arxivFallback) parts.push("arXiv 官方通道不可用，已回退 OpenAlex（可能滞后）");
     let lead = "";
     if(mode === "inc"){
       lead = added
