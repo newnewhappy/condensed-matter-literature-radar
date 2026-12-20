@@ -1677,6 +1677,15 @@ function updateQMeta(){
   if(a) a.onclick = e => { e.preventDefault(); clearQuery(); };
 }
 
+/* 「新增」的统一口径：当前时间窗/期刊范围内、这次才出现、且命中当前关键词的条目。
+   页脚计数和抓取完成后的状态栏都用它，保证两处数字和列表一致。 */
+function freshCounts(pool){
+  const p = pool || windowPool();
+  const fresh = p.filter(isFresh);
+  const hits = fresh.filter(it => isHit(it) && (!prefs.titleOnly || termsInTitle(it).length > 0));
+  return { hits: hits.length, other: fresh.length - hits.length };
+}
+
 function renderFoot(){
   const pool = windowPool();
   const fetched = pool.length;
@@ -1689,8 +1698,7 @@ function renderFoot(){
     const unreadN = visibleItems().filter(it => !isRead(it)).length;
     /* 只统计当前时间窗/期刊范围内、命中关键词的新条目，避免页脚说新增、
        列表里却因不命中关键词而看不到。 */
-    const freshN = pool.filter(it => isHit(it) && isFresh(it) &&
-      (!prefs.titleOnly || termsInTitle(it).length > 0)).length;
+    const freshN = freshCounts(pool).hits;
     left = "命中 <b>" + state.hits + "</b> 篇" +
       (prefs.titleOnly && hiddenByTitle ? " · 已滤掉 <b>" + hiddenByTitle + "</b> 篇仅摘要" : (absOnly ? "（仅摘要 " + absOnly + "）" : "")) +
       " · 抓取 <b>" + fetched + "</b> 篇" +
@@ -1963,9 +1971,19 @@ async function runFetch(){
     if(state.arxivFallback) parts.push("arXiv 官方通道不可用，已回退 OpenAlex（可能滞后）");
     let lead = "";
     if(mode === "inc"){
-      lead = added
-        ? "检查完毕：新增 " + added + " 条 · 共缓存 " + state.items.length + " 条"
-        : "已是最新，没有新条目 · 共缓存 " + state.items.length + " 条";
+      /* 状态栏的「新增」必须和列表同一口径：只算命中关键词的新条目。
+         以前用 mergeIntoItems 的原始 added 数，会把不命中关键词（或已删除）的新条目也算进去，
+         于是出现「显示新增 2 条、列表里却什么都没有」。 */
+      const fc = freshCounts();
+      if(fc.hits){
+        lead = "检查完毕：新增命中 " + fc.hits + " 条" +
+          (fc.other ? "（另有 " + fc.other + " 条新增未命中关键词）" : "") +
+          " · 共缓存 " + state.items.length + " 条";
+      }else if(fc.other){
+        lead = "检查完毕：没有新增命中（新抓到 " + fc.other + " 条，未命中关键词或未显示） · 共缓存 " + state.items.length + " 条";
+      }else{
+        lead = "已是最新，没有新增命中 · 共缓存 " + state.items.length + " 条";
+      }
     }
     if(errors.length){
       setError(errors.join("；"), state.items.length ? parts.join(" · ") : "");
